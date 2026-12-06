@@ -1,3 +1,4 @@
+import { memo, useId } from 'react';
 import type { Pack30Category } from '../games/pack30/types';
 
 interface Pack30PreviewArtProps {
@@ -8,18 +9,22 @@ interface Pack30PreviewArtProps {
   theme: 'dark' | 'light';
 }
 
+const GLOW_GAME_NUMBERS = new Set([2, 3, 5, 22, 23, 60]);
+
 /**
- * 30 bespoke miniature SVG illustrations (one dedicated artwork per game #1–#30)
+ * 60 bespoke miniature SVG illustrations (one dedicated artwork per game #1–#60)
  * matching each game's upgraded 2D canvas theme, palette, and signature silhouette.
  */
-export function Pack30PreviewArt({
+export const Pack30PreviewArt = memo(function Pack30PreviewArt({
   number,
   bgHex,
   accentHex,
   theme,
 }: Pack30PreviewArtProps) {
-  const gradId = `p30-bg-${number}`;
-  const glowId = `p30-glow-${number}`;
+  const uid = useId();
+  const gradId = `p30-bg-${number}-${uid}`;
+  const glowId = `p30-glow-${number}-${uid}`;
+  const usesGlow = GLOW_GAME_NUMBERS.has(number);
   const isDark = theme === 'dark';
   const subStroke = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(40,30,20,0.14)';
 
@@ -1127,7 +1132,7 @@ export function Pack30PreviewArt({
     <svg
       viewBox="0 0 240 112"
       className="w-full h-full block"
-      role="img"
+      preserveAspectRatio="xMidYMid slice"
       aria-hidden="true"
     >
       <defs>
@@ -1135,13 +1140,15 @@ export function Pack30PreviewArt({
           <stop offset="0%" stopColor={bgHex} />
           <stop offset="100%" stopColor={isDark ? '#090D16' : bgHex} />
         </linearGradient>
-        <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor={accentHex} stopOpacity="0.45" />
-          <stop offset="100%" stopColor={accentHex} stopOpacity="0" />
-        </radialGradient>
+        {usesGlow && (
+          <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={accentHex} stopOpacity="0.45" />
+            <stop offset="100%" stopColor={accentHex} stopOpacity="0" />
+          </radialGradient>
+        )}
       </defs>
       <rect width="240" height="112" fill={`url(#${gradId})`} />
       {renderScene()}
     </svg>
   );
-}
+});

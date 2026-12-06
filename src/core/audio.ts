@@ -24,6 +24,19 @@ export function getSharedAudioContext(): AudioContext | null {
   }
 }
 
+export function safeAudioFreq(v: number, fallback = 440): number {
+  return Number.isFinite(v) ? Math.min(20000, Math.max(20, v)) : fallback;
+}
+
+export function safeAudioGain(v: number, min = 0.0001, max = 1): number {
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
+}
+
+export function safeScaleIndex(v: number, len: number): number {
+  if (len <= 0) return 0;
+  return Number.isFinite(v) ? Math.min(len - 1, Math.max(0, Math.floor(v))) : 0;
+}
+
 class ProceduralArcadeAudio {
   private muted = false;
 
@@ -42,15 +55,16 @@ class ProceduralArcadeAudio {
     const scale = [
       440, 493.88, 554.37, 659.25, 739.99, 880, 987.77, 1108.73, 1318.51, 1479.98,
     ];
-    const idx = Math.min(scale.length - 1, Math.max(0, combo - 1));
-    const freq = scale[idx];
+    const safeCombo = Number.isFinite(combo) ? Math.floor(combo) : 1;
+    const idx = safeScaleIndex(safeCombo - 1, scale.length);
+    const freq = safeAudioFreq(scale[idx], 440);
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.11);
+    osc.frequency.exponentialRampToValueAtTime(safeAudioFreq(freq * 1.12, 493), now + 0.11);
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.125, now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
@@ -60,12 +74,12 @@ class ProceduralArcadeAudio {
     osc.stop(now + 0.19);
 
     // Add harmonic octave shimmer as combo climbs
-    if (combo >= 3) {
+    if (safeCombo >= 3) {
       const shimmer = ctx.createOscillator();
       const sGain = ctx.createGain();
       shimmer.type = 'triangle';
-      shimmer.frequency.setValueAtTime(freq * 2, now + 0.015);
-      shimmer.frequency.exponentialRampToValueAtTime(freq * 2.08, now + 0.14);
+      shimmer.frequency.setValueAtTime(safeAudioFreq(freq * 2, 880), now + 0.015);
+      shimmer.frequency.exponentialRampToValueAtTime(safeAudioFreq(freq * 2.08, 915), now + 0.14);
       sGain.gain.setValueAtTime(0.001, now + 0.015);
       sGain.gain.linearRampToValueAtTime(0.055, now + 0.03);
       sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
@@ -79,12 +93,13 @@ class ProceduralArcadeAudio {
   playTap(pitch = 320): void {
     const ctx = this.ensure();
     if (!ctx) return;
+    const safePitch = safeAudioFreq(pitch, 320);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(pitch, now);
-    osc.frequency.exponentialRampToValueAtTime(pitch * 0.65, now + 0.055);
+    osc.frequency.setValueAtTime(safePitch, now);
+    osc.frequency.exponentialRampToValueAtTime(safeAudioFreq(safePitch * 0.65, 208), now + 0.055);
     gain.gain.setValueAtTime(0.095, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
     osc.connect(gain);

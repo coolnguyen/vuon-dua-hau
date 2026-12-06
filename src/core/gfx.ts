@@ -1,7 +1,33 @@
+import { prefersReducedMotion } from './juice';
+
 /**
  * Shared procedural 2D art primitives for handcrafted canvas rendering.
- * Keeps all 30 games visually lush, atmospheric, and 60fps-fast without external bitmaps.
+ * Keeps all 60+ games visually lush, atmospheric, and 60fps-fast without external bitmaps.
  */
+
+const VIGNETTE_CACHE = new Map<string, HTMLCanvasElement>();
+const GLOW_SPRITE_CACHE = new Map<string, HTMLCanvasElement>();
+const MAX_SPRITE_CACHE = 96;
+const LIGHTNING_SCRATCH_X = new Float32Array(16);
+const LIGHTNING_SCRATCH_Y = new Float32Array(16);
+
+function posMod(n: number, m: number): number {
+  if (!Number.isFinite(n) || !Number.isFinite(m) || m <= 0) return 0;
+  return ((n % m) + m) % m;
+}
+
+function makeOffscreenCanvas(w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+function ambientTime(elapsed: number): number {
+  if (!Number.isFinite(elapsed)) return 0;
+  return prefersReducedMotion() ? 0 : elapsed;
+}
 
 export function drawVignette(
   ctx: CanvasRenderingContext2D,
@@ -9,9 +35,47 @@ export function drawVignette(
   h: number,
   alpha = 0.42,
 ): void {
-  const g = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.34, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+  const a = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 0.42;
+  const key = `${Math.round(w)}x${Math.round(h)}x${a.toFixed(2)}`;
+  let cached = VIGNETTE_CACHE.get(key);
+  if (!cached) {
+    const off = makeOffscreenCanvas(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+    if (off) {
+      const octx = off.getContext('2d');
+      if (octx) {
+        const g = octx.createRadialGradient(
+          w * 0.5,
+          h * 0.5,
+          Math.min(w, h) * 0.34,
+          w * 0.5,
+          h * 0.5,
+          Math.max(w, h) * 0.72,
+        );
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, `rgba(0,0,0,${a})`);
+        octx.fillStyle = g;
+        octx.fillRect(0, 0, w, h);
+        if (VIGNETTE_CACHE.size >= 24) VIGNETTE_CACHE.clear();
+        VIGNETTE_CACHE.set(key, off);
+        cached = off;
+      }
+    }
+  }
+  if (cached) {
+    ctx.drawImage(cached, 0, 0, w, h);
+    return;
+  }
+  const g = ctx.createRadialGradient(
+    w * 0.5,
+    h * 0.5,
+    Math.min(w, h) * 0.34,
+    w * 0.5,
+    h * 0.5,
+    Math.max(w, h) * 0.72,
+  );
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, `rgba(0,0,0,${alpha})`);
+  g.addColorStop(1, `rgba(0,0,0,${a})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 }
@@ -24,11 +88,13 @@ export function drawStarfield(
   count = 46,
   seedOffset = 1,
 ): void {
+  if (w <= 0 || h <= 0 || count <= 0) return;
+  const t = ambientTime(elapsed);
   for (let i = 0; i < count; i++) {
-    const sx = ((i * 97 + seedOffset * 53) % w);
-    const sy = ((i * 61 + seedOffset * 29) % h);
+    const sx = posMod(i * 97 + seedOffset * 53, w);
+    const sy = posMod(i * 61 + seedOffset * 29, h);
     const r = i % 5 === 0 ? 1.8 : i % 2 === 0 ? 1.2 : 0.8;
-    const tw = 0.35 + 0.65 * Math.abs(Math.sin(elapsed * (1.2 + (i % 4) * 0.5) + i * 1.7));
+    const tw = 0.35 + 0.65 * Math.abs(Math.sin(t * (1.2 + (i % 4) * 0.5) + i * 1.7));
     ctx.fillStyle = i % 7 === 0 ? `rgba(186, 230, 253, ${tw})` : `rgba(255, 250, 235, ${tw * 0.85})`;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
@@ -42,14 +108,15 @@ export function drawPaperGrain(
   h: number,
   dark = false,
 ): void {
+  if (w <= 0 || h <= 0) return;
   ctx.strokeStyle = dark ? 'rgba(255,255,255,0.025)' : 'rgba(60, 42, 24, 0.035)';
   ctx.lineWidth = 1;
+  ctx.beginPath();
   for (let y = 14; y < h; y += 22) {
-    ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(w, y);
-    ctx.stroke();
   }
+  ctx.stroke();
 }
 
 export function drawGlowCircle(
@@ -60,6 +127,33 @@ export function drawGlowCircle(
   innerColor: string,
   outerRgba: string,
 ): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(r) || r <= 0) return;
+  const key = `${innerColor}|${outerRgba}`;
+  let sprite = GLOW_SPRITE_CACHE.get(key);
+  if (!sprite) {
+    const dim = 96;
+    const off = makeOffscreenCanvas(dim, dim);
+    if (off) {
+      const octx = off.getContext('2d');
+      if (octx) {
+        const half = dim * 0.5;
+        const g = octx.createRadialGradient(half, half, half * 0.1, half, half, half);
+        g.addColorStop(0, innerColor);
+        g.addColorStop(1, outerRgba);
+        octx.fillStyle = g;
+        octx.beginPath();
+        octx.arc(half, half, half, 0, Math.PI * 2);
+        octx.fill();
+        if (GLOW_SPRITE_CACHE.size >= MAX_SPRITE_CACHE) GLOW_SPRITE_CACHE.clear();
+        GLOW_SPRITE_CACHE.set(key, off);
+        sprite = off;
+      }
+    }
+  }
+  if (sprite) {
+    ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+    return;
+  }
   const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
   g.addColorStop(0, innerColor);
   g.addColorStop(1, outerRgba);
@@ -80,25 +174,29 @@ export function drawBeveledTile(
   botCol: string,
   borderCol?: string,
 ): void {
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+  const safeR = Math.max(0, Math.min(Number.isFinite(r) ? r : 0, w * 0.5, h * 0.5));
   const g = ctx.createLinearGradient(x, y, x, y + h);
   g.addColorStop(0, topCol);
   g.addColorStop(1, botCol);
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  ctx.roundRect(x, y, w, h, safeR);
   ctx.fill();
 
-  // Subtle top highlight rim
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.beginPath();
-  ctx.roundRect(x + 2, y + 2, w - 4, Math.max(4, h * 0.24), Math.max(2, r - 2));
-  ctx.fill();
+  // Subtle top highlight rim (guarded against tiny tiles)
+  if (w > 4 && h > 4) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(x + 2, y + 2, w - 4, Math.min(h - 4, Math.max(4, h * 0.24)), Math.max(1, safeR - 2));
+    ctx.fill();
+  }
 
   if (borderCol) {
     ctx.strokeStyle = borderCol;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+    ctx.roundRect(x, y, w, h, safeR);
     ctx.stroke();
   }
 }
@@ -148,7 +246,9 @@ export function drawFlame(
   size: number,
   t: number,
 ): void {
-  const sway = Math.sin(t * 14 + x * 0.1) * (size * 0.18);
+  if (size <= 0) return;
+  const effT = ambientTime(t);
+  const sway = Math.sin(effT * 14 + x * 0.1) * (size * 0.18);
   ctx.save();
   // Outer orange flame
   ctx.fillStyle = '#F97316';
@@ -176,6 +276,7 @@ export function drawFacetedGem(
   lightCol: string,
   darkCol: string,
 ): void {
+  if (r <= 0) return;
   ctx.save();
   ctx.translate(x, y);
   // Shadow
@@ -231,21 +332,26 @@ export function drawGaugeBar(
   fillCol: string,
   trackCol = 'rgba(255,255,255,0.14)',
 ): void {
-  const clamped = Math.max(0, Math.min(1, ratio));
-  const r = h / 2;
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+  const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
+  const r = Math.min(h, w) * 0.5;
   ctx.fillStyle = trackCol;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   ctx.fill();
-  if (clamped > 0.01) {
+  if (clamped > 0.005) {
+    const fillW = Math.min(w, Math.max(Math.min(h, w * 0.25), w * clamped));
     ctx.fillStyle = fillCol;
     ctx.beginPath();
-    ctx.roundRect(x, y, Math.max(h, w * clamped), h, r);
+    ctx.roundRect(x, y, fillW, h, Math.min(r, fillW * 0.5));
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.28)';
-    ctx.beginPath();
-    ctx.roundRect(x + 2, y + 1.5, Math.max(4, w * clamped - 4), Math.max(2, h * 0.32), r);
-    ctx.fill();
+    const glossW = fillW - 4;
+    if (glossW > 2 && h > 3) {
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.beginPath();
+      ctx.roundRect(x + 2, y + 1.5, glossW, Math.max(1.5, h * 0.32), r);
+      ctx.fill();
+    }
   }
 }
 
@@ -266,44 +372,45 @@ export function drawLightningArc(
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dist = Math.hypot(dx, dy);
-  if (dist < 4) return;
+  if (!Number.isFinite(dist) || dist < 4) return;
   const segs = Math.max(4, Math.min(12, Math.floor(dist / 24)));
   const nx = -dy / dist;
   const ny = dx / dist;
+  const safeSeed = prefersReducedMotion() ? 1 : seed;
 
-  const pts: Array<[number, number]> = [[x1, y1]];
+  LIGHTNING_SCRATCH_X[0] = x1;
+  LIGHTNING_SCRATCH_Y[0] = y1;
   for (let i = 1; i < segs; i++) {
     const t = i / segs;
-    const wave = Math.sin(seed * 17.3 + i * 5.7) * Math.cos(seed * 9.1 + i * 3.1);
+    const wave = Math.sin(safeSeed * 17.3 + i * 5.7) * Math.cos(safeSeed * 9.1 + i * 3.1);
     const jitter = wave * Math.min(12, dist * 0.12);
-    pts.push([x1 + dx * t + nx * jitter, y1 + dy * t + ny * jitter]);
+    LIGHTNING_SCRATCH_X[i] = x1 + dx * t + nx * jitter;
+    LIGHTNING_SCRATCH_Y[i] = y1 + dy * t + ny * jitter;
   }
-  pts.push([x2, y2]);
+  LIGHTNING_SCRATCH_X[segs] = x2;
+  LIGHTNING_SCRATCH_Y[segs] = y2;
 
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const trace = () => {
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.stroke();
-  };
+  ctx.beginPath();
+  ctx.moveTo(LIGHTNING_SCRATCH_X[0], LIGHTNING_SCRATCH_Y[0]);
+  for (let i = 1; i <= segs; i++) ctx.lineTo(LIGHTNING_SCRATCH_X[i], LIGHTNING_SCRATCH_Y[i]);
 
   ctx.strokeStyle = outerColor;
   ctx.lineWidth = width * 2.5;
   ctx.globalAlpha = 0.25;
-  trace();
+  ctx.stroke();
 
   ctx.lineWidth = width;
   ctx.globalAlpha = 0.9;
-  trace();
+  ctx.stroke();
 
   ctx.strokeStyle = coreColor;
   ctx.lineWidth = Math.max(1.2, width * 0.42);
   ctx.globalAlpha = 0.98;
-  trace();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -318,18 +425,21 @@ export function drawAtmosphericMist(
   tintRgba = 'rgba(186, 230, 253, 0.055)',
   bands = 3,
 ): void {
+  if (w <= 0 || h <= 0 || bands <= 0) return;
+  const t = ambientTime(elapsed);
+  const span = w + 260;
   ctx.save();
   for (let i = 0; i < bands; i++) {
     const speed = 12 + i * 7;
-    const bx = ((elapsed * speed + i * 190) % (w + 260)) - 130;
-    const by = h * (0.22 + i * 0.27) + Math.sin(elapsed * 0.7 + i * 2) * 14;
-    const grad = ctx.createRadialGradient(bx, by, 10, bx, by, 130 + i * 24);
-    grad.addColorStop(0, tintRgba);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(bx, by, 150 + i * 22, 34 + i * 8, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const bx = posMod(t * speed + i * 190, span) - 130;
+    const by = h * (0.22 + i * 0.27) + Math.sin(t * 0.7 + i * 2) * 14;
+    const rx = 150 + i * 22;
+    const ry = 34 + i * 8;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(1, ry / rx);
+    drawGlowCircle(ctx, 0, 0, rx, tintRgba, 'rgba(0,0,0,0)');
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -345,8 +455,9 @@ export function drawCornerLantern(
   phase = 0,
   color = '#F59E0B',
 ): void {
-  const sway = Math.sin(elapsed * 1.9 + phase) * 2.2;
-  const flick = 0.88 + 0.12 * Math.sin(elapsed * 13 + phase * 3);
+  const t = ambientTime(elapsed);
+  const sway = Math.sin(t * 1.9 + phase) * 2.2;
+  const flick = 0.88 + 0.12 * Math.sin(t * 13 + phase * 3);
   const lx = x + sway;
   const ly = y;
 
@@ -392,8 +503,10 @@ export function drawPineCanopy(
   elapsed: number,
   seed = 1,
 ): void {
-  const sx = Math.sin(elapsed * 1.6 + seed * 1.7) * 1.5;
-  const sy = Math.cos(elapsed * 1.2 + seed * 2.3) * 1.0;
+  if (r <= 0) return;
+  const t = ambientTime(elapsed);
+  const sx = Math.sin(t * 1.6 + seed * 1.7) * 1.5;
+  const sy = Math.cos(t * 1.2 + seed * 2.3) * 1.0;
   ctx.save();
   // Soft ground cast shadow
   ctx.fillStyle = 'rgba(4, 10, 8, 0.45)';
@@ -445,6 +558,8 @@ export function drawWaterCaustics(
   elapsed: number,
   tintRgba = 'rgba(125, 211, 252, 0.12)',
 ): void {
+  if (w <= 0 || h <= 0) return;
+  const t = ambientTime(elapsed);
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
@@ -452,18 +567,18 @@ export function drawWaterCaustics(
   ctx.strokeStyle = tintRgba;
   ctx.lineWidth = 1.6;
   const rows = 5;
+  ctx.beginPath();
   for (let r = 0; r < rows; r++) {
     const baseY = y + (r + 0.5) * (h / rows);
-    ctx.beginPath();
     for (let px = x - 12; px <= x + w + 12; px += 22) {
       const wave =
-        Math.sin(px * 0.032 + elapsed * (1.8 + r * 0.25) + r * 1.7) * 7 +
-        Math.cos(px * 0.018 - elapsed * 1.2 + r) * 4;
+        Math.sin(px * 0.032 + t * (1.8 + r * 0.25) + r * 1.7) * 7 +
+        Math.cos(px * 0.018 - t * 1.2 + r) * 4;
       if (px === x - 12) ctx.moveTo(px, baseY + wave);
       else ctx.lineTo(px, baseY + wave);
     }
-    ctx.stroke();
   }
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -479,33 +594,35 @@ export function drawMagicCircle(
   color = '#38BDF8',
   alpha = 0.45,
 ): void {
+  if (r <= 0) return;
+  const t = ambientTime(elapsed);
   ctx.save();
   ctx.translate(x, y);
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.strokeStyle = color;
 
   // Outer dashed rotating ring
   ctx.save();
-  ctx.rotate(elapsed * 0.55);
+  ctx.rotate(t * 0.55);
   ctx.lineWidth = 1.6;
   ctx.setLineDash([8, 6]);
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
-  // 8 directional ticks
+  // 8 directional ticks (single batched path)
+  ctx.beginPath();
   for (let i = 0; i < 8; i++) {
     const a = (i * Math.PI) / 4;
-    ctx.beginPath();
     ctx.moveTo(Math.cos(a) * (r - 5), Math.sin(a) * (r - 5));
     ctx.lineTo(Math.cos(a) * (r + 4), Math.sin(a) * (r + 4));
-    ctx.stroke();
   }
+  ctx.stroke();
   ctx.restore();
 
   // Inner counter-rotating inscribed hexagram / square
   ctx.save();
-  ctx.rotate(-elapsed * 0.8);
+  ctx.rotate(-t * 0.8);
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
@@ -534,14 +651,17 @@ export function drawFloatingEmbers(
   color = '#FBBF24',
   seedOffset = 3,
 ): void {
+  if (w <= 0 || h <= 0 || count <= 0) return;
+  const t = ambientTime(elapsed);
+  const vSpan = h + 40;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < count; i++) {
     const speed = 18 + (i % 5) * 9;
-    const baseX = ((i * 83 + seedOffset * 41) % w);
-    const y = h - (((elapsed * speed + i * 57) % (h + 40)) - 20);
-    const x = baseX + Math.sin(elapsed * (1.2 + (i % 3) * 0.4) + i * 2.1) * 16;
-    const pulse = 0.35 + 0.65 * Math.abs(Math.sin(elapsed * 2.6 + i * 1.9));
+    const baseX = posMod(i * 83 + seedOffset * 41, w);
+    const y = h - (posMod(t * speed + i * 57, vSpan) - 20);
+    const x = baseX + Math.sin(t * (1.2 + (i % 3) * 0.4) + i * 2.1) * 16;
+    const pulse = 0.35 + 0.65 * Math.abs(Math.sin(t * 2.6 + i * 1.9));
     const r = 1.2 + (i % 3) * 0.85;
     ctx.globalAlpha = pulse * 0.55;
     ctx.fillStyle = color;
@@ -568,9 +688,11 @@ export function drawSunShafts(
   colorRgba = 'rgba(254, 240, 138, 0.08)',
   count = 3,
 ): void {
+  if (w <= 0 || h <= 0 || count <= 0) return;
+  const t = ambientTime(elapsed);
   ctx.save();
   for (let i = 0; i < count; i++) {
-    const sway = Math.sin(elapsed * 0.45 + i * 1.8) * 18;
+    const sway = Math.sin(t * 0.45 + i * 1.8) * 18;
     const startX = w * (0.14 + i * 0.28) + sway;
     const topW = 44 + i * 14;
     const botW = 92 + i * 22;
@@ -602,24 +724,26 @@ export function drawSteamCurl(
   alpha = 0.36,
   color = '#FFFDF7',
 ): void {
+  if (height <= 0) return;
+  const t = ambientTime(elapsed);
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineCap = 'round';
   for (let strand = 0; strand < 2; strand++) {
     const offX = (strand - 0.5) * 6;
-    const prog = (elapsed * 0.85 + phase + strand * 0.48) % 1;
+    const prog = posMod(t * 0.85 + phase + strand * 0.48, 1);
     const riseY = y - prog * height;
     const fade = Math.sin(prog * Math.PI) * alpha;
-    ctx.globalAlpha = Math.max(0, fade);
-    ctx.lineWidth = 2.4 - prog * 1.1;
+    ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+    ctx.lineWidth = Math.max(0.6, 2.4 - prog * 1.1);
     ctx.beginPath();
     ctx.moveTo(x + offX, riseY + 12);
     ctx.bezierCurveTo(
-      x + offX + Math.sin(elapsed * 3.2 + phase + strand) * 7,
+      x + offX + Math.sin(t * 3.2 + phase + strand) * 7,
       riseY + 4,
-      x + offX - Math.sin(elapsed * 2.8 + phase + strand) * 7,
+      x + offX - Math.sin(t * 2.8 + phase + strand) * 7,
       riseY - 6,
-      x + offX + Math.sin(elapsed * 2.1 + phase) * 5,
+      x + offX + Math.sin(t * 2.1 + phase) * 5,
       riseY - 14,
     );
     ctx.stroke();

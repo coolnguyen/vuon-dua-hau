@@ -169,10 +169,12 @@ export interface TrajectoryPreview {
 }
 
 export function clampAimAngle(angle: number): number {
+  if (!Number.isFinite(angle)) return Math.PI / 2;
   return Math.max(MIN_AIM_ANGLE, Math.min(MAX_AIM_ANGLE, angle));
 }
 
 export function aimAngleFromTarget(targetX: number, targetY: number): number {
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) return Math.PI / 2;
   const dx = targetX - LAUNCHER_X;
   const dy = Math.max(18, targetY - LAUNCHER_Y);
   return clampAimAngle(Math.atan2(dy, dx));
@@ -213,8 +215,19 @@ export function getShotMultiplier(shotHits: number): number {
   return 1;
 }
 
+function normalizeStageIndex(stageIndex: number): number {
+  if (!Number.isFinite(stageIndex)) return 0;
+  return Math.max(0, Math.floor(stageIndex));
+}
+
+function getStageMeta(stageIndex: number) {
+  const safe = normalizeStageIndex(stageIndex);
+  return STAGES[((safe % STAGES.length) + STAGES.length) % STAGES.length];
+}
+
 function buildStagePegs(stageIndex: number, startId: number): { pegs: Peg[]; nextId: number } {
-  const specs = generateStagePegs(stageIndex);
+  const safeStage = normalizeStageIndex(stageIndex);
+  const specs = generateStagePegs(safeStage);
   let id = startId;
   const pegs: Peg[] = specs.map((s) => ({
     id: id++,
@@ -240,11 +253,12 @@ function buildStagePegs(stageIndex: number, startId: number): { pegs: Peg[]; nex
 }
 
 export function createWorld(stageIndex = 0): LanternWorld {
-  const stageMeta = STAGES[stageIndex % STAGES.length];
-  const { pegs, nextId } = buildStagePegs(stageIndex, 1);
+  const safeStage = normalizeStageIndex(stageIndex);
+  const stageMeta = getStageMeta(safeStage);
+  const { pegs, nextId } = buildStagePegs(safeStage, 1);
 
   return {
-    stageIndex,
+    stageIndex: safeStage,
     pegs,
     orbs: [],
     waves: [],
@@ -281,8 +295,8 @@ export function createWorld(stageIndex = 0): LanternWorld {
 }
 
 export function advanceToNextStage(world: LanternWorld): void {
-  const nextStage = world.stageIndex + 1;
-  const stageMeta = STAGES[nextStage % STAGES.length];
+  const nextStage = normalizeStageIndex(world.stageIndex) + 1;
+  const stageMeta = getStageMeta(nextStage);
   const { pegs, nextId } = buildStagePegs(nextStage, world.nextId);
 
   world.stageIndex = nextStage;
@@ -320,6 +334,7 @@ export function launchOrb(world: LanternWorld, isDemo = false): DewOrb | null {
   if (!isDemo && world.orbsLeft <= 0) return null;
 
   const angle = clampAimAngle(world.aimAngle);
+  world.aimAngle = angle;
   const useSplit = !isDemo && world.splitSelected && world.splitCharges > 0;
   if (useSplit) {
     world.splitCharges -= 1;
@@ -429,11 +444,18 @@ export function predictTrajectory(world: LanternWorld): TrajectoryPreview {
   let hitKind: PegKind | 'wall' | null = null;
   let bounces = 0;
 
-  const stepDt = 0.014;
-  const maxSteps = 58;
+  // Match exact substep resolution (1/240s) and speed/ceiling/bumper rules of stepWorld
+  const stepDt = 1 / 240;
+  const maxSteps = 220;
 
   for (let s = 0; s < maxSteps; s++) {
     vy += GRAVITY * stepDt;
+    const spd = Math.hypot(vx, vy);
+    if (spd > MAX_ORB_SPEED) {
+      const f = MAX_ORB_SPEED / spd;
+      vx *= f;
+      vy *= f;
+    }
     x += vx * stepDt;
     y += vy * stepDt;
 
@@ -441,7 +463,7 @@ export function predictTrajectory(world: LanternWorld): TrajectoryPreview {
 
     if (x - ORB_RADIUS < ARENA_LEFT) {
       x = ARENA_LEFT + ORB_RADIUS;
-      vx = Math.abs(vx) * WALL_RESTITUTION;
+      if (vx < 0) vx = Math.abs(vx) * WALL_RESTITUTION;
       if (bounces === 0) {
         hitPoint = { x, y };
         hitKind = 'wall';
@@ -449,12 +471,17 @@ export function predictTrajectory(world: LanternWorld): TrajectoryPreview {
       bounces++;
     } else if (x + ORB_RADIUS > ARENA_RIGHT) {
       x = ARENA_RIGHT - ORB_RADIUS;
-      vx = -Math.abs(vx) * WALL_RESTITUTION;
+      if (vx > 0) vx = -Math.abs(vx) * WALL_RESTITUTION;
       if (bounces === 0) {
         hitPoint = { x, y };
         hitKind = 'wall';
       }
       bounces++;
+    }
+
+    if (y - ORB_RADIUS < ARENA_TOP) {
+      y = ARENA_TOP + ORB_RADIUS;
+      if (vy < 0) vy = -vy * WALL_RESTITUTION;
     }
 
     let struckPeg = false;
@@ -466,9 +493,16 @@ export function predictTrajectory(world: LanternWorld): TrajectoryPreview {
       const minDist = ORB_RADIUS + p.radius;
       const distSq = dx * dx + dy * dy;
       if (distSq < minDist * minDist) {
-        const dist = Math.sqrt(distSq) || 0.001;
-        const nx = dx / dist;
-        const ny = dy / dist;
+        let nx: number;
+        let ny: number;
+        if (distSq > 1e-10) {
+          const dist = Math.sqrt(distSq);
+          nx = dx / dist;
+          ny = dy / dist;
+        } else {
+          nx = 0;
+          ny = -1;
+        }
         x = p.x + nx * minDist;
         y = p.y + ny * minDist;
         const vn = vx * nx + vy * ny;
@@ -476,6 +510,14 @@ export function predictTrajectory(world: LanternWorld): TrajectoryPreview {
           const rest = p.kind === 'bumper' ? BUMPER_RESTITUTION : PEG_RESTITUTION;
           vx -= (1 + rest) * vn * nx;
           vy -= (1 + rest) * vn * ny;
+          if (p.kind === 'bumper') {
+            const postSpeed = Math.hypot(vx, vy);
+            if (postSpeed < BUMPER_MIN_LAUNCH_SPEED) {
+              const boost = BUMPER_MIN_LAUNCH_SPEED / Math.max(1, postSpeed);
+              vx *= boost;
+              vy *= boost;
+            }
+          }
         }
         if (bounces === 0) {
           hitPoint = { x, y };
@@ -487,12 +529,12 @@ export function predictTrajectory(world: LanternWorld): TrajectoryPreview {
       }
     }
 
-    if (s % 2 === 0 || struckPeg) {
+    if (s % 7 === 0 || struckPeg) {
       points.push({ x, y });
     }
     if (bounces >= 1 && points.length >= 16) {
       // Show a crisp short preview tail after first bounce
-      if (bounces >= 2 || s > 34) break;
+      if (bounces >= 2 || s > 130) break;
     }
   }
 
@@ -505,7 +547,7 @@ export function stepWorld(
   options?: { isDemo?: boolean },
 ): StepEvents {
   const isDemo = Boolean(options?.isDemo);
-  const dt = Math.min(Math.max(rawDt, 0), MAX_DT);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), MAX_DT) : 0;
 
   const events: StepEvents = {
     pegHits: [],
@@ -518,6 +560,8 @@ export function stepWorld(
     stageCleared: null,
     gameOverTriggered: false,
   };
+
+  if (dt <= 0) return events;
 
   // Visual timers always tick in real dt
   world.launcherRecoil = Math.max(0, world.launcherRecoil - dt * 5.4);
@@ -538,6 +582,11 @@ export function stepWorld(
   }
 
   updatePegSprings(world, dt);
+
+  // Freeze gameplay state once game over or stage victory is reached (prevents repeated gameOverTriggered!)
+  if (world.isGameOver) {
+    return events;
+  }
 
   if (world.hitstopTimer > 0) {
     world.hitstopTimer = Math.max(0, world.hitstopTimer - dt);
@@ -565,18 +614,11 @@ export function stepWorld(
   }
 
   const simDt = dt * timeScale;
+  const elapsedStart = world.elapsed;
   world.elapsed += simDt;
 
-  // Move swaying pegs
-  for (let i = 0; i < world.pegs.length; i++) {
-    const p = world.pegs[i];
-    if (p.moveAmpX > 0 && !p.cleared) {
-      p.x = p.baseX + Math.sin(world.elapsed * p.moveSpeed + p.movePhase) * p.moveAmpX;
-    }
-  }
-
   // Glide Origami Paper Boat across pond
-  world.boat.bobPhase += simDt * 3.1;
+  world.boat.bobPhase = (world.boat.bobPhase + simDt * 3.1) % (Math.PI * 2);
   world.boat.x += world.boat.vx * simDt;
   const boatMinX = ARENA_LEFT + world.boat.width / 2 + 8;
   const boatMaxX = ARENA_RIGHT - world.boat.width / 2 - 8;
@@ -598,12 +640,31 @@ export function stepWorld(
     }
   }
 
+  // Move swaying pegs when not flying (when flying, pegs advance per substep below)
+  if (world.shotPhase !== 'flying') {
+    for (let i = 0; i < world.pegs.length; i++) {
+      const p = world.pegs[i];
+      if (p.moveAmpX > 0 && !p.cleared) {
+        p.x = p.baseX + Math.sin(world.elapsed * p.moveSpeed + p.movePhase) * p.moveAmpX;
+      }
+    }
+  }
+
   // Flying orbs sub-stepped ballistic simulation
   if (world.shotPhase === 'flying') {
-    const subDt = simDt / SUBSTEPS;
+    const substeps = Math.max(SUBSTEPS, Math.ceil(simDt * 240));
+    const subDt = simDt / substeps;
     const spawnedSplits: DewOrb[] = [];
 
-    for (let step = 0; step < SUBSTEPS; step++) {
+    for (let step = 0; step < substeps; step++) {
+      const subElapsed = elapsedStart + (step + 1) * subDt;
+      for (let pi = 0; pi < world.pegs.length; pi++) {
+        const p = world.pegs[pi];
+        if (p.moveAmpX > 0 && !p.cleared) {
+          p.x = p.baseX + Math.sin(subElapsed * p.moveSpeed + p.movePhase) * p.moveAmpX;
+        }
+      }
+
       for (let oi = world.orbs.length - 1; oi >= 0; oi--) {
         const orb = world.orbs[oi];
         orb.age += subDt;
@@ -658,16 +719,28 @@ export function stepWorld(
           const distSq = dx * dx + dy * dy;
 
           if (distSq < minDist * minDist) {
-            const dist = Math.sqrt(distSq) || 0.001;
-            const nx = dx / dist;
-            const ny = dy / dist;
+            let nx: number;
+            let ny: number;
+            if (distSq > 1e-10) {
+              const dist = Math.sqrt(distSq);
+              nx = dx / dist;
+              ny = dy / dist;
+            } else {
+              nx = 0;
+              ny = -1;
+            }
             const contactAngle = Math.atan2(ny, nx);
 
             // Resolve overlap cleanly
             orb.x = peg.x + nx * minDist;
             orb.y = peg.y + ny * minDist;
 
-            const vn = orb.vx * nx + orb.vy * ny;
+            // Include moving peg instantaneous horizontal velocity in relative impact normal
+            const pegVx =
+              peg.moveAmpX > 0
+                ? Math.cos(subElapsed * peg.moveSpeed + peg.movePhase) * peg.moveAmpX * peg.moveSpeed
+                : 0;
+            const vn = (orb.vx - pegVx) * nx + orb.vy * ny;
             if (vn < 0) {
               const rest = peg.kind === 'bumper' ? BUMPER_RESTITUTION : PEG_RESTITUTION;
               orb.vx -= (1 + rest) * vn * nx;
@@ -819,12 +892,22 @@ export function stepWorld(
             orb.stallTimer = 0;
             orb.vy = -195;
             orb.vx = orb.x < WORLD_WIDTH / 2 ? 110 : -110;
-            // Clear any peg directly trapping this orb
+            // Clear any peg directly trapping this orb and credit unlit lotus/bamboo fairly
             for (const p of world.pegs) {
               if (!p.cleared && p.kind !== 'bumper') {
                 if (Math.hypot(p.x - orb.x, p.y - orb.y) <= p.radius + orb.radius + 8) {
+                  const wasUnlit = !p.lit;
                   p.lit = true;
                   p.cleared = true;
+                  if (wasUnlit && !isDemo) {
+                    const base = p.kind === 'lotus' ? SCORE_LOTUS_LANTERN : SCORE_BAMBOO_PEG;
+                    const pts = base * getShotMultiplier(world.shotHits);
+                    world.shotPoints += pts;
+                    world.score += pts;
+                    if (p.kind === 'lotus') {
+                      world.totalLanternsLit += 1;
+                    }
+                  }
                 }
               }
             }
@@ -838,13 +921,18 @@ export function stepWorld(
         world.orbs.push(...spawnedSplits);
         spawnedSplits.length = 0;
       }
+
+      if (world.hitstopTimer > 0) {
+        world.elapsed = subElapsed;
+        break;
+      }
     }
 
     // Update orb ribbon trails & jelly springs once per frame
     for (const orb of world.orbs) {
       orb.trailAccum += simDt;
       if (orb.trailAccum >= 0.011) {
-        orb.trailAccum = 0;
+        orb.trailAccum %= 0.011;
         orb.trail.unshift({ x: orb.x, y: orb.y });
         if (orb.trail.length > 16) orb.trail.pop();
       }
@@ -929,7 +1017,7 @@ function stepJellyOscillator(
   obj: { squash: number; squashVel: number },
   dt: number,
 ): void {
-  const steps = 2;
+  const steps = Math.max(2, Math.ceil(dt * 120));
   const h = dt / steps;
   for (let i = 0; i < steps; i++) {
     const accel = -JELLY_STIFFNESS * obj.squash - JELLY_DAMPING * obj.squashVel;

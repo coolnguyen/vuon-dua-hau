@@ -19,11 +19,13 @@ export function loadGearsRecord(): GearsRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveGearsRecord(next: GearsRecord): GearsRecord {
   const cur = loadGearsRecord();
   const merged: GearsRecord = {
-    bestScore: Math.max(cur.bestScore, Math.floor(next.bestScore)),
-    bestDelivered: Math.max(cur.bestDelivered, Math.floor(next.bestDelivered)),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(next.bestScore, 0)),
+    bestDelivered: Math.max(cur.bestDelivered, sanitizeNonNegInt(next.bestDelivered, 0)),
   };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(merged));

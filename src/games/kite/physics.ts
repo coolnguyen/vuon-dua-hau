@@ -31,6 +31,7 @@ export interface KiteWorld {
   tailPoints: Array<{ x: number; y: number }>;
   scrollSpeed: number;
   distance: number;
+  lastDistScore?: number;
   score: number;
   combo: number;
   lives: number;
@@ -50,8 +51,9 @@ export function createKiteWorld(): KiteWorld {
     kiteVy: -35,
     kiteAngle: -0.08,
     tailPoints: Array.from({ length: 12 }, (_, i) => ({ x: KITE_X - i * 8, y: startY + i * 2 })),
-    scrollSpeed: 205,
+    scrollSpeed: 185,
     distance: 0,
+    lastDistScore: 0,
     score: 0,
     combo: 0,
     lives: 3,
@@ -83,17 +85,22 @@ export function stepKiteWorld(
   pullingLift: boolean,
   rng: () => number = Math.random,
 ): KiteStepEvents {
-  const dt = Math.min(Math.max(rawDt, 0), MAX_DT);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), MAX_DT) : 0;
   const ev: KiteStepEvents = { bellCollected: false, cloudHit: false, gameOver: false };
-  if (world.isGameOver) return ev;
+  if (world.isGameOver || dt <= 0) return ev;
 
   if (world.invulnTimer > 0) world.invulnTimer = Math.max(0, world.invulnTimer - dt);
   if (world.graceTimer > 0) world.graceTimer = Math.max(0, world.graceTimer - dt);
 
-  // Smooth speed progression
+  // Smooth speed progression & additive distance scoring (preserves bell bonuses cleanly!)
   world.scrollSpeed = Math.min(340, 185 + world.distance * 0.045);
+  const prevDistScore = world.lastDistScore ?? Math.floor(world.distance * 2);
   world.distance += world.scrollSpeed * dt * 0.14;
-  world.score = Math.max(world.score, Math.floor(world.distance * 2) + world.combo * 0);
+  const nextDistScore = Math.floor(world.distance * 2);
+  if (nextDistScore > prevDistScore) {
+    world.score += nextDistScore - prevDistScore;
+  }
+  world.lastDistScore = nextDistScore;
 
   // Check thermal updraft column force
   let inThermal = false;
@@ -125,7 +132,7 @@ export function stepKiteWorld(
   } else if (world.kiteY > GROUND_Y - 16) {
     world.kiteY = GROUND_Y - 16;
     if (world.graceTimer <= 0 && world.invulnTimer <= 0) {
-      world.lives -= 1;
+      world.lives = Math.max(0, world.lives - 1);
       world.invulnTimer = 1.4;
       world.combo = 0;
       world.kiteVy = -210;
@@ -141,14 +148,17 @@ export function stepKiteWorld(
 
   world.kiteAngle = Math.atan2(world.kiteVy, world.scrollSpeed) * 0.72;
 
-  // Update flowing kite ribbon tail
+  // Update flowing kite ribbon tail (frame-rate independent exponential smoothing)
+  const tailK = 1 - Math.exp(-14 * dt);
   world.tailPoints[0] = { x: KITE_X - 10, y: world.kiteY };
   for (let i = 1; i < world.tailPoints.length; i++) {
     const prev = world.tailPoints[i - 1];
     const cur = world.tailPoints[i];
     cur.x = prev.x - 9;
-    cur.y += (prev.y + Math.sin(world.distance * 0.25 + i * 0.65) * 4 - cur.y) * Math.min(1, 14 * dt);
+    cur.y += (prev.y + Math.sin(world.distance * 0.25 + i * 0.65) * 4 - cur.y) * tailK;
   }
+
+  if (world.isGameOver) return ev;
 
   // Scroll & spawn sky items
   world.spawnTimer -= dt;
@@ -196,28 +206,30 @@ export function stepKiteWorld(
     it.x -= world.scrollSpeed * dt;
     if (it.x < -90) continue;
 
-    if (it.kind === 'bell' && !it.collected) {
-      if (Math.hypot(it.x - KITE_X, it.y - world.kiteY) < it.radius + 18) {
-        it.collected = true;
-        world.combo += 1;
-        world.score += 35 + Math.min(60, world.combo * 10);
-        if (world.combo % 6 === 0 && world.gustCharges < 3) {
-          world.gustCharges += 1;
+    if (!world.isGameOver) {
+      if (it.kind === 'bell' && !it.collected) {
+        if (Math.hypot(it.x - KITE_X, it.y - world.kiteY) < it.radius + 18) {
+          it.collected = true;
+          world.combo += 1;
+          world.score += 35 + Math.min(60, world.combo * 10);
+          if (world.combo % 6 === 0 && world.gustCharges < 3) {
+            world.gustCharges += 1;
+          }
+          ev.bellCollected = true;
+          continue;
         }
-        ev.bellCollected = true;
-        continue;
-      }
-    } else if (it.kind === 'cloud' && !it.hit && world.invulnTimer <= 0) {
-      if (Math.hypot(it.x - KITE_X, it.y - world.kiteY) < it.radius + 12) {
-        it.hit = true;
-        world.lives -= 1;
-        world.combo = 0;
-        world.invulnTimer = 1.4;
-        world.kiteVy = 110;
-        ev.cloudHit = true;
-        if (world.lives <= 0) {
-          world.isGameOver = true;
-          ev.gameOver = true;
+      } else if (it.kind === 'cloud' && !it.hit && world.graceTimer <= 0 && world.invulnTimer <= 0) {
+        if (Math.hypot(it.x - KITE_X, it.y - world.kiteY) < it.radius + 12) {
+          it.hit = true;
+          world.lives = Math.max(0, world.lives - 1);
+          world.combo = 0;
+          world.invulnTimer = 1.4;
+          world.kiteVy = 110;
+          ev.cloudHit = true;
+          if (world.lives <= 0) {
+            world.isGameOver = true;
+            ev.gameOver = true;
+          }
         }
       }
     }

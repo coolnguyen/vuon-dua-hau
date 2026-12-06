@@ -240,8 +240,8 @@ export const parryBladeGame: Pack30GameDef<ParryState> = {
         if (d.dist < 285) next.push(d);
       } else {
         d.dist -= d.speed * dt;
-        if (d.dist <= 22) {
-          s.lives -= 1;
+        if (!s.over && d.dist <= 22) {
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           juice.addShake(11);
           juice.addFlash('#F45D48', 0.32);
@@ -1055,7 +1055,7 @@ export const shadowLanternGame: Pack30GameDef<ShadowLanternState> = {
     }
 
     // Crafted Ornate Brass-and-Paper Golden Lantern avatar with swaying tassel
-    const hurtFlash = s.invuln > 0 && Math.floor(s.elapsed * 18) % 2 === 0;
+    const hurtFlash = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     const tasselSway = Math.sin(s.elapsed * 8) * 3;
     ctx.strokeStyle = '#DC2626';
     ctx.lineWidth = 2.4;
@@ -1130,6 +1130,7 @@ const RING_R = [82, 152] as const;
 
 /**
  * 2nd-order critically/under-damped radial spring step for smooth orbital lane switching.
+ * Substepped at h <= 1/120s so it remains unconditionally stable even at 5fps (dt = 0.2s).
  */
 export function stepOrbitSpring(
   currentR: number,
@@ -1137,12 +1138,25 @@ export function stepOrbitSpring(
   targetR: number,
   dt: number,
 ): { r: number; vel: number } {
+  const safeR = Number.isFinite(currentR) ? currentR : targetR;
+  const safeVel = Number.isFinite(radialVel) ? radialVel : 0;
+  const safeTarget = Number.isFinite(targetR) ? targetR : RING_R[1];
+  if (!Number.isFinite(dt) || dt <= 0) {
+    return { r: safeR, vel: safeVel };
+  }
+  const clampedDt = Math.min(dt, 0.25);
+  const steps = Math.max(1, Math.ceil(clampedDt * 120));
+  const h = clampedDt / steps;
   const stiffness = 290;
   const damping = 18.5;
-  const acc = (targetR - currentR) * stiffness - radialVel * damping;
-  const nextVel = radialVel + acc * dt;
-  const nextR = currentR + nextVel * dt;
-  return { r: nextR, vel: nextVel };
+  let r = safeR;
+  let vel = safeVel;
+  for (let i = 0; i < steps; i++) {
+    const acc = (safeTarget - r) * stiffness - vel * damping;
+    vel += acc * h;
+    r += vel * h;
+  }
+  return { r, vel };
 }
 
 export const orbitPulseGame: Pack30GameDef<OrbitState> = {
@@ -1207,8 +1221,9 @@ export const orbitPulseGame: Pack30GameDef<OrbitState> = {
       juice.ring(px, py, '#7DD3FC', 26);
     }
 
+    const TWO_PI = Math.PI * 2;
     const pSpeed = (s.playerRing === 0 ? 2.55 : 1.75) + Math.min(0.9, s.elapsed * 0.015);
-    s.playerAngle += pSpeed * dt;
+    s.playerAngle = (s.playerAngle + pSpeed * dt) % TWO_PI;
     const spring = stepOrbitSpring(s.visualR, s.radialVel, RING_R[s.playerRing], dt);
     s.visualR = spring.r;
     s.radialVel = spring.vel;
@@ -1242,16 +1257,17 @@ export const orbitPulseGame: Pack30GameDef<OrbitState> = {
       s.entities.push({
         id: s.nextId++,
         ring,
-        angle: s.playerAngle + Math.PI + (s.rng() - 0.5) * 1.1,
+        angle: (s.playerAngle + Math.PI + (s.rng() - 0.5) * 1.1) % TWO_PI,
         omega: (kind === 'meteor' ? -1 : -0.45) * (0.7 + s.rng() * 0.7),
         kind,
-        spin: s.rng() * Math.PI * 2,
+        spin: s.rng() * TWO_PI,
       });
     }
 
     s.entities = s.entities.filter((e) => {
-      e.angle += e.omega * dt;
-      e.spin += (e.kind === 'meteor' ? 2.4 : 1.6) * dt;
+      if (s.over) return true;
+      e.angle = (e.angle + e.omega * dt) % TWO_PI;
+      e.spin = (e.spin + (e.kind === 'meteor' ? 2.4 : 1.6) * dt) % TWO_PI;
       const ex = PACK_W / 2 + Math.cos(e.angle) * RING_R[e.ring];
       const ey = PACK_H / 2 + Math.sin(e.angle) * RING_R[e.ring];
       const dist = Math.hypot(ex - px, ey - py);
@@ -1268,7 +1284,7 @@ export const orbitPulseGame: Pack30GameDef<OrbitState> = {
           return false;
         }
         if (s.invuln <= 0) {
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           s.invuln = 1.05;
           juice.addShake(11);
@@ -1469,7 +1485,7 @@ export const orbitPulseGame: Pack30GameDef<OrbitState> = {
     const px = cx + Math.cos(s.playerAngle) * s.visualR;
     const py = cy + Math.sin(s.playerAngle) * s.visualR;
     const bankTilt = Math.max(-0.55, Math.min(0.55, -s.radialVel * 0.0018));
-    const hurtBlink = s.invuln > 0 && Math.floor(s.elapsed * 18) % 2 === 0;
+    const hurtBlink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
 
     ctx.save();
     ctx.translate(px, py);
@@ -1828,7 +1844,7 @@ export const phaseGridGame: Pack30GameDef<PhaseState> = {
     }
 
     // Player phase core with double counter-rotating orbital shields & phase-shift squash pulse
-    const hurtBlink = s.invuln > 0 && Math.floor(s.elapsed * 18) % 2 === 0;
+    const hurtBlink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     const coreScale = 1 + s.phasePulse * 0.28;
     drawGlowCircle(ctx, s.px, s.py, 36 + s.phasePulse * 14, pCol + '55', 'rgba(0,0,0,0)');
     ctx.save();
@@ -1907,6 +1923,8 @@ interface MirrorShieldState extends Pack30BaseState {
   spawnTimer: number;
   nextId: number;
   blocked: number;
+  lastPointerX: number;
+  lastPointerY: number;
 }
 
 export const mirrorShieldGame: Pack30GameDef<MirrorShieldState> = {
@@ -1944,6 +1962,8 @@ export const mirrorShieldGame: Pack30GameDef<MirrorShieldState> = {
     spawnTimer: 0.7,
     nextId: 1,
     blocked: 0,
+    lastPointerX: PACK_W / 2,
+    lastPointerY: PACK_H / 2,
   }),
   step: (s, dt, input, juice, audio) => {
     s.elapsed += dt;
@@ -1952,11 +1972,18 @@ export const mirrorShieldGame: Pack30GameDef<MirrorShieldState> = {
 
     const kDir = (input.keys.has('ArrowRight') || input.keys.has('KeyD') ? 1 : 0) -
       (input.keys.has('ArrowLeft') || input.keys.has('KeyA') ? 1 : 0);
+    const pointerMoved =
+      Math.hypot(input.pointerX - s.lastPointerX, input.pointerY - s.lastPointerY) > 1.5;
     if (kDir !== 0) {
-      s.shieldAngle += kDir * 4.4 * dt;
-    } else if (input.pointerX !== 0 || input.pointerY !== 0) {
+      s.shieldAngle = (s.shieldAngle + kDir * 4.4 * dt) % (Math.PI * 2);
+    } else if (
+      (pointerMoved || input.pointerDown || input.justClicked) &&
+      Math.hypot(input.pointerX - cx, input.pointerY - cy) > 4
+    ) {
       s.shieldAngle = Math.atan2(input.pointerY - cy, input.pointerX - cx);
     }
+    s.lastPointerX = input.pointerX;
+    s.lastPointerY = input.pointerY;
 
     // Nova pulse when charge >= 100
     if ((input.justPressed.has('Space') || input.justClicked) && s.charge >= 100) {
@@ -1990,6 +2017,7 @@ export const mirrorShieldGame: Pack30GameDef<MirrorShieldState> = {
     }
 
     s.bolts = s.bolts.filter((b) => {
+      if (s.over) return true;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       const dx = b.x - cx;
@@ -1999,9 +2027,7 @@ export const mirrorShieldGame: Pack30GameDef<MirrorShieldState> = {
       // Shield interception band at radius ~54
       if (dist <= 62 && dist >= 40) {
         const boltAngle = Math.atan2(dy, dx);
-        let diff = boltAngle - s.shieldAngle;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
+        const diff = ((((boltAngle - s.shieldAngle + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
         if (Math.abs(diff) <= 0.68) {
           s.blocked += 1;
           s.combo += 1;
@@ -2016,7 +2042,7 @@ export const mirrorShieldGame: Pack30GameDef<MirrorShieldState> = {
 
       // Core impact
       if (dist <= 24) {
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(11);
         juice.addFlash('#F43F5E', 0.3);

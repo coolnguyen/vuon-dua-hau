@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeScaleIndex } from '../../core/audio';
 class GearsSoundEngine {
   private muted = false;
   private lastTickMs = 0;
@@ -54,7 +54,7 @@ class GearsSoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
-    const freq = notes[Math.min(notes.length - 1, Math.max(0, combo - 1))];
+    const freq = notes[safeScaleIndex(combo - 1, notes.length)];
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';

@@ -14,6 +14,7 @@ export class BridgeRenderer {
   }
 
   render(ctx: CanvasRenderingContext2D, world: BridgeWorld): void {
+    ctx.save();
     // Golden autumn bamboo grove backdrop
     const bg = ctx.createLinearGradient(0, 0, 0, GROVE_HEIGHT);
     bg.addColorStop(0, '#F6ECD8');
@@ -160,5 +161,6 @@ export class BridgeRenderer {
         ctx.stroke();
       }
     }
+    ctx.restore();
   }
 }

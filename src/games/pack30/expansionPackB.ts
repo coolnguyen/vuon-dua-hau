@@ -111,9 +111,21 @@ export const moonDuelistGame: Pack30GameDef<MoonDuelistState> = {
     if (s.dashCd > 0) s.dashCd = Math.max(0, s.dashCd - dt);
 
     let strikeStance: 'high' | 'low' | null = null;
-    if (input.justPressed.has('KeyW') || input.justPressed.has('ArrowUp')) strikeStance = 'high';
-    else if (input.justPressed.has('KeyS') || input.justPressed.has('ArrowDown')) strikeStance = 'low';
-    else if (input.justClicked) {
+    if (
+      input.justPressed.has('KeyW') ||
+      input.justPressed.has('ArrowUp') ||
+      input.justPressed.has('ArrowLeft') ||
+      input.justPressed.has('KeyA')
+    ) {
+      strikeStance = 'high';
+    } else if (
+      input.justPressed.has('KeyS') ||
+      input.justPressed.has('ArrowDown') ||
+      input.justPressed.has('ArrowRight') ||
+      input.justPressed.has('KeyD')
+    ) {
+      strikeStance = 'low';
+    } else if (input.justClicked) {
       strikeStance = input.pointerY < PACK_H * 0.5 ? 'high' : 'low';
     }
 
@@ -542,13 +554,13 @@ export const iceSlideCryptGame: Pack30GameDef<IceSlideState> = {
   },
   step(s, dt, input, juice, audio) {
     s.elapsed += dt;
-    const lerp = Math.min(1, dt * 15);
+    const lerp = 1 - Math.exp(-15 * dt);
     s.vpx += (s.px - s.vpx) * lerp;
     s.vpy += (s.py - s.vpy) * lerp;
 
     s.frostTimer -= dt;
     if (s.frostTimer <= 0) {
-      s.lives -= 1;
+      s.lives = Math.max(0, s.lives - 1);
       s.combo = 0;
       juice.addShake(8);
       juice.addFlash('#38BDF8', 0.25);
@@ -582,14 +594,30 @@ export const iceSlideCryptGame: Pack30GameDef<IceSlideState> = {
 
     if (dx === 0 && dy === 0) return;
 
+    const prevX = s.px;
+    const prevY = s.py;
     const res = simulateIceSlide(s.grid, s.px, s.py, dx, dy);
     if (res.path.length === 0) {
       audio.playTap(190);
       return;
     }
 
+    // If the player was resting on thin ice, shatter it as they slide off it
+    if (s.grid[prevY][prevX] === 2) {
+      s.grid[prevY][prevX] = 3;
+      juice.burst(
+        ICE_OX + prevX * ICE_CELL + ICE_CELL / 2,
+        ICE_OY + prevY * ICE_CELL + ICE_CELL / 2,
+        '#BAE6FD',
+        10,
+        120,
+        60,
+      );
+    }
+
     // Check every cell traversed along the slide
-    for (const [cx, cy] of res.path) {
+    for (let idx = 0; idx < res.path.length; idx++) {
+      const [cx, cy] = res.path[idx];
       const pxC = ICE_OX + cx * ICE_CELL + ICE_CELL / 2;
       const pyC = ICE_OY + cy * ICE_CELL + ICE_CELL / 2;
 
@@ -605,8 +633,9 @@ export const iceSlideCryptGame: Pack30GameDef<IceSlideState> = {
         audio.playScore(4);
       }
 
-      // Shatter thin ice right after sliding off it
-      if (s.grid[cy][cx] === 2) {
+      // Shatter thin ice strictly passed through (keep final resting tile intact until sliding off it)
+      const isFinalStop = idx === res.path.length - 1 && !res.fellInHole;
+      if (!isFinalStop && s.grid[cy][cx] === 2) {
         s.grid[cy][cx] = 3;
         juice.burst(pxC, pyC, '#BAE6FD', 10, 120, 60);
       }
@@ -616,7 +645,7 @@ export const iceSlideCryptGame: Pack30GameDef<IceSlideState> = {
     s.py = res.endY;
 
     if (res.fellInHole) {
-      s.lives -= 1;
+      s.lives = Math.max(0, s.lives - 1);
       s.combo = 0;
       juice.addShake(9);
       juice.addFlash('#EF4444', 0.24);
@@ -1502,7 +1531,7 @@ export const goldenBakeryGame: Pack30GameDef<GoldenBakeryState> = {
       const ov = s.ovens[i];
       if (ov.state === 'baking') {
         ov.prog += bakeRate * dt;
-        if (ov.prog >= 1.08) {
+        if (ov.prog >= 1.05) {
           ov.state = 'burnt';
           ov.burnCd = 2.4;
           s.combo = 0;
@@ -1539,7 +1568,7 @@ export const goldenBakeryGame: Pack30GameDef<GoldenBakeryState> = {
       ov.prog = 0;
       audio.playTap(440);
     } else if (ov.state === 'baking') {
-      if (ov.prog >= 0.72 && ov.prog <= 1.04) {
+      if (ov.prog >= 0.72 && ov.prog < 1.05) {
         // Golden Crisp Loaf pulled cleanly!
         const perfect = ov.prog >= 0.84 && ov.prog <= 0.98;
         ov.state = 'idle';
@@ -1661,13 +1690,13 @@ export const goldenBakeryGame: Pack30GameDef<GoldenBakeryState> = {
         drawFlame(ctx, ox + 110, oy + 118, 12, s.elapsed + i + 2);
         // Rising golden pastry loaf puffing up as prog increases!
         const puff = 14 + Math.min(1, ov.prog) * 10;
-        const brown = ov.prog < 0.72 ? '#FDE68A' : ov.prog <= 1.04 ? '#D97706' : '#292524';
+        const brown = ov.prog < 0.72 ? '#FDE68A' : ov.prog < 1.05 ? '#D97706' : '#292524';
         ctx.fillStyle = brown;
         ctx.beginPath();
         ctx.ellipse(ox + 76, oy + 114, puff * 1.45, puff * 0.85, 0, Math.PI, 0);
         ctx.closePath();
         ctx.fill();
-        if (ov.prog >= 0.72 && ov.prog <= 1.04) {
+        if (ov.prog >= 0.72 && ov.prog < 1.05) {
           drawGlowCircle(ctx, ox + 76, oy + 104, 34, 'rgba(250, 204, 21, 0.45)', 'rgba(0,0,0,0)');
         }
       } else if (ov.state === 'burnt') {

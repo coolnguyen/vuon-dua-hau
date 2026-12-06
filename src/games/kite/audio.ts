@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeScaleIndex } from '../../core/audio';
 const CHIME = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 
 class KiteSoundEngine {
@@ -17,7 +17,7 @@ class KiteSoundEngine {
     const ctx = this.getCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const hz = CHIME[Math.min(CHIME.length - 1, Math.max(0, combo - 1))];
+    const hz = CHIME[safeScaleIndex(combo - 1, CHIME.length)];
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sine';

@@ -53,6 +53,10 @@ export function loadPack30Record(gameId: string): Pack30Record {
   }
 }
 
+export function sanitizeNonNegInt(val: unknown, min = 0): number {
+  return typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.floor(val)) : min;
+}
+
 export function savePack30Record(
   gameId: string,
   score: number,
@@ -60,7 +64,7 @@ export function savePack30Record(
   incrementPlay = false,
 ): Pack30Record {
   const cur = loadPack30Record(gameId);
-  const s = Math.max(0, Math.floor(score));
+  const s = sanitizeNonNegInt(score, 0);
   const next: Pack30Record = {
     bestScore: Math.max(cur.bestScore, s),
     dailyBest: isDaily ? Math.max(cur.dailyBest, s) : cur.dailyBest,
@@ -92,7 +96,7 @@ export function loadFavoriteGames(): string[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
   } catch {
     return [];
   }
@@ -100,8 +104,10 @@ export function loadFavoriteGames(): string[] {
 
 export function toggleFavoriteGame(gameId: string): string[] {
   const current = loadFavoriteGames();
-  const exists = current.includes(gameId);
-  const next = exists ? current.filter((id) => id !== gameId) : [gameId, ...current];
+  const cleanId = typeof gameId === 'string' ? gameId.trim() : '';
+  if (!cleanId) return current;
+  const exists = current.includes(cleanId);
+  const next = exists ? current.filter((id) => id !== cleanId) : [cleanId, ...current];
   try {
     window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
   } catch {
@@ -117,7 +123,9 @@ export function loadRecentGames(): string[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, MAX_RECENTS);
+    return parsed
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .slice(0, MAX_RECENTS);
   } catch {
     return [];
   }
@@ -125,7 +133,9 @@ export function loadRecentGames(): string[] {
 
 export function recordRecentGame(gameId: string): string[] {
   const current = loadRecentGames();
-  const next = [gameId, ...current.filter((id) => id !== gameId)].slice(0, MAX_RECENTS);
+  const cleanId = typeof gameId === 'string' ? gameId.trim() : '';
+  if (!cleanId) return current;
+  const next = [cleanId, ...current.filter((id) => id !== cleanId)].slice(0, MAX_RECENTS);
   try {
     window.localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
   } catch {

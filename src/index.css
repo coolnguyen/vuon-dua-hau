@@ -4,37 +4,114 @@
   --font-display: "Bricolage Grotesque", system-ui, sans-serif;
   --font-orchard: "Fraunces", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+  /* Semantic Pavilion Hub tokens */
+  --color-hub-bg: #0d1720;
+  --color-hub-surface: #12212d;
+  --color-hub-surface-elevated: #172b3a;
+  --color-hub-border: #2a475c;
+  --color-hub-ink: #f5f0e4;
+  --color-hub-muted: #a8c0d0;
+  --color-hub-accent: #f5aa33;
+  --color-hub-positive: #4ce39b;
+  --color-hub-info: #7dd3fc;
+
+  /* Elevation & corner radius tokens */
+  --radius-card: 1rem;
+  --radius-modal: 1.25rem;
+  --shadow-card: 0 12px 30px rgba(3, 10, 16, 0.34);
+  --shadow-card-hover: 0 20px 44px rgba(3, 10, 16, 0.5);
+  --shadow-modal-dark: 0 24px 60px rgba(2, 8, 14, 0.76);
+  --shadow-modal-light: 0 24px 56px rgba(24, 18, 10, 0.36);
 }
 
 :root {
   color-scheme: dark;
-  --hub-bg: #0e1821;
+  --hub-bg: #0d1720;
   --twilight-bg: #0c1720;
   --orchard-bg: #f4ecde;
+  --scrollbar-thumb: #6f93ad;
+  --scrollbar-thumb-hover: #8fb4ce;
+  --scrollbar-track: #0d1720;
+  --focus-ring-color: #fbbf24;
+  --focus-ring-offset: #0d1720;
 }
 
-/* Sleek, unobtrusive scrollbars matching the dark pavilion aesthetic */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(68, 106, 133, 0.55) transparent;
+:root[data-theme="light"] {
+  color-scheme: light;
+  --scrollbar-thumb: #7b6651;
+  --scrollbar-thumb-hover: #5e4c3a;
+  --scrollbar-track: #f4ecde;
+  --focus-ring-color: #1d4ed8;
+  --focus-ring-offset: #faf6ee;
 }
 
-*::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
 
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
+  @supports not (scrollbar-color: auto) {
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
 
-*::-webkit-scrollbar-thumb {
-  background-color: rgba(68, 106, 133, 0.55);
-  border-radius: 9999px;
-}
+    *::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
 
-*::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(106, 152, 184, 0.82);
+    *::-webkit-scrollbar-thumb {
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+      border: 2px solid var(--scrollbar-track);
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--hub-bg);
+    color: #f5f0e4;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2.5px solid var(--focus-ring-color);
+    outline-offset: 2px;
+  }
 }
 
 .no-scrollbar {
@@ -46,33 +123,88 @@
   display: none;
 }
 
-html,
-body,
-#root {
-  height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  background-color: var(--hub-bg);
-  color: #f3eee2;
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+/* Safe-area padding helpers for notched mobile displays */
+.safe-pt {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-px {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Strict touch isolation for interactive canvas & mobile pad surfaces */
+.game-touch-surface {
+  touch-action: none;
+  -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
-  touch-action: manipulation;
 }
 
-.font-display {
-  font-family: var(--font-display);
+/* Virtualize offscreen Hub cards for fast initial layout & 60fps scroll */
+.hub-game-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px auto 310px;
 }
 
-.font-orchard {
-  font-family: var(--font-orchard);
+/* Native top-layer <dialog> primitive */
+dialog.kvvl-dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: visible;
+  overscroll-behavior: contain;
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+dialog.kvvl-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  dialog.kvvl-dialog[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+dialog.kvvl-dialog::backdrop {
+  background: rgba(5, 12, 18, 0.78);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transition:
+    opacity 180ms ease-out,
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+
+dialog.kvvl-dialog[data-dialog-theme="light"]::backdrop {
+  background: rgba(24, 18, 12, 0.6);
+}
+
+dialog.kvvl-dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.kvvl-dialog[open]::backdrop {
+    opacity: 0;
+  }
 }
 
 /* Unified Pavilion Hub Backdrop */
@@ -118,7 +250,7 @@ body,
 @keyframes gentle-pop {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.95);
+    transform: translateY(8px) scale(0.96);
   }
   100% {
     opacity: 1;
@@ -146,10 +278,45 @@ body,
   animation: overlay-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: #b4d4ec;
+    --scrollbar-thumb-hover: #ffffff;
+  }
+  :root[data-theme="light"] {
+    --scrollbar-thumb: #3b2d20;
+    --scrollbar-thumb-hover: #140e09;
+  }
+}
+
+@media (forced-colors: active) {
+  dialog.kvvl-dialog {
+    border: 2px solid CanvasText;
+  }
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-gentle-pop,
   .animate-lantern-pop,
   .arcade-overlay-enter {
     animation: none;
+  }
+  dialog.kvvl-dialog,
+  dialog.kvvl-dialog::backdrop {
+    transition: none;
+  }
+  dialog.kvvl-dialog[open] {
+    transform: none;
   }
 }

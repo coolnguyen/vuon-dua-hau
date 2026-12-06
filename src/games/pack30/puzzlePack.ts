@@ -40,13 +40,26 @@ function makeAnimAngles(grid: MirrorTile[][]): number[][] {
 }
 
 export function traceSunBeam(grid: MirrorTile[][], entryRow: number, exitRow: number) {
-  let r = entryRow;
+  const path: Array<{ x: number; y: number }> = [];
+  if (
+    !Array.isArray(grid) ||
+    grid.length < SM_ROWS ||
+    !Number.isFinite(entryRow) ||
+    entryRow < 0 ||
+    entryRow >= SM_ROWS
+  ) {
+    return { path, solved: false, looped: false };
+  }
+  for (let rowIdx = 0; rowIdx < SM_ROWS; rowIdx++) {
+    if (!Array.isArray(grid[rowIdx]) || grid[rowIdx].length < SM_COLS) {
+      return { path, solved: false, looped: false };
+    }
+  }
+  let r = Math.floor(entryRow);
   let c = 0;
   let dr = 0;
   let dc = 1;
-  const path: Array<{ x: number; y: number }> = [
-    { x: SM_OX - 26, y: SM_OY + entryRow * SM_CELL + SM_CELL / 2 },
-  ];
+  path.push({ x: SM_OX - 26, y: SM_OY + r * SM_CELL + SM_CELL / 2 });
   const visited = new Set<string>();
   let solved = false;
   let looped = false;
@@ -224,7 +237,7 @@ export const sunMirrorsGame: Pack30GameDef<SunMirrorsState> = {
     s.timeLeft -= dt;
 
     // Smoothly swivel every mirror toward its target angle
-    const swivelK = Math.min(1, 20 * dt);
+    const swivelK = 1 - Math.exp(-20 * dt);
     for (let r = 0; r < SM_ROWS; r++) {
       for (let c = 0; c < SM_COLS; c++) {
         const tile = s.grid[r][c];
@@ -439,10 +452,12 @@ export const sunMirrorsGame: Pack30GameDef<SunMirrorsState> = {
     }
 
     // Floating sunlit sandstone dust motes
+    const dustSpanX = PACK_W - 72;
+    const dustSpanY = PACK_H - 72;
     for (let i = 0; i < 14; i++) {
-      const mx = 36 + ((i * 89 + s.elapsed * (10 + (i % 3) * 4)) % (PACK_W - 72));
-      const my = 32 + ((i * 57 + Math.sin(s.elapsed * 1.4 + i) * 16) % (PACK_H - 72));
-      const ma = 0.22 + 0.2 * Math.sin(s.elapsed * 3 + i * 2);
+      const mx = 36 + ((((i * 89 + s.elapsed * (10 + (i % 3) * 4)) % dustSpanX) + dustSpanX) % dustSpanX);
+      const my = 32 + ((((i * 57 + Math.sin(s.elapsed * 1.4 + i) * 16) % dustSpanY) + dustSpanY) % dustSpanY);
+      const ma = Math.max(0.04, 0.22 + 0.2 * Math.sin(s.elapsed * 3 + i * 2));
       ctx.fillStyle = `rgba(251, 191, 36, ${ma})`;
       ctx.beginPath();
       ctx.arc(mx, my, i % 3 === 0 ? 2 : 1.3, 0, Math.PI * 2);
@@ -823,7 +838,7 @@ export const chromaFloodGame: Pack30GameDef<ChromaState> = {
   borderHex: '#DED6C6',
   accentHex: '#3B82F6',
   textHex: '#1F2937',
-  mutedHex: '#6B7280',
+  mutedHex: '#525866',
   mobilePad: 'lanes4',
   init: (rng) => ({
     score: 0,
@@ -1257,14 +1272,11 @@ export const reverseLockGame: Pack30GameDef<ReverseLockState> = {
   }),
   step: (s, dt, input, juice, audio) => {
     s.elapsed += dt;
-    s.needle += s.dir * s.speed * dt;
-    if (s.needle > Math.PI * 2) s.needle -= Math.PI * 2;
-    if (s.needle < 0) s.needle += Math.PI * 2;
+    const TWO_PI = Math.PI * 2;
+    s.needle = (((s.needle + s.dir * s.speed * dt) % TWO_PI) + TWO_PI) % TWO_PI;
 
     if (input.justPressed.has('Space') || input.justPressed.has('Enter') || input.justClicked) {
-      let diff = s.needle - s.targetAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
+      const diff = ((((s.needle - s.targetAngle + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
       const cx = PACK_W / 2;
       const cy = PACK_H / 2;
       if (Math.abs(diff) <= s.targetSpan) {

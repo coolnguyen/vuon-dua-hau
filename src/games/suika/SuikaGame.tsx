@@ -34,6 +34,8 @@ import { FruitIcon } from './FruitIcon';
 import { EvolutionPanel } from './EvolutionPanel';
 import { type SuikaRunSummary, SuikaStatusModal } from './StatusModal';
 
+const GAMEOVER_KEY_GUARD_MS = 350;
+
 interface SuikaHudSnapshot {
   score: number;
   combo: number;
@@ -63,6 +65,10 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   const comboBarRef = useRef<HTMLDivElement | null>(null);
   const phaseRef = useRef<GamePhase>('playing');
   const recordRef = useRef<SuikaRecord>(record);
+  const runStartBestRef = useRef<number>(record.bestScore);
+  const watermelonsPersistedRef = useRef<number>(0);
+  const gameOverAtRef = useRef<number>(0);
+  const pendingEndRef = useRef<boolean>(false);
   const keysHeldRef = useRef<Set<string>>(new Set());
   const activePointerIdRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -114,6 +120,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
       window.clearTimeout(endBeatTimerRef.current);
       endBeatTimerRef.current = null;
     }
+    pendingEndRef.current = false;
   }, []);
 
   const showToast = useCallback((msg: string, ms = 2400) => {
@@ -162,7 +169,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
     return {
       score: w.score,
       bestScore: Math.max(prevBest, w.score),
-      isNewBest: w.score > 0 && w.score >= prevBest,
+      isNewBest: w.score > 0 && w.score > runStartBestRef.current,
       highestTier: w.highestTier,
       mergesCount: w.mergesCount,
       maxCombo: Math.max(1, w.maxCombo),
@@ -181,6 +188,10 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
     const fresh = createSuikaWorld();
     worldRef.current = fresh;
     rendererRef.current.resetEffects();
+    runStartBestRef.current = recordRef.current.bestScore;
+    watermelonsPersistedRef.current = 0;
+    gameOverAtRef.current = 0;
+    lastComboRatioRef.current = -1;
     setToastText(null);
     frozenRenderedRef.current = null;
 
@@ -198,7 +209,9 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   }, [clearTimers, onExitToHub]);
 
   const handlePause = useCallback(() => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver || pendingEndRef.current) {
+      return;
+    }
     keysHeldRef.current.clear();
     activePointerIdRef.current = null;
     setRunSummary(buildSummary(worldRef.current));
@@ -220,7 +233,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   }, []);
 
   const handleDrop = useCallback(() => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver) return;
     const w = worldRef.current;
     const dropped = dropCurrentFruit(w);
     if (dropped) {
@@ -231,7 +244,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   }, [syncHudFromWorld]);
 
   const handleSwap = useCallback(() => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver) return;
     const w = worldRef.current;
     if (swapCurrentWithNext(w)) {
       suikaSoundEngine.playSwap();
@@ -240,7 +253,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   }, [syncHudFromWorld]);
 
   const handleShake = useCallback(() => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver) return;
     const w = worldRef.current;
     if (triggerCrateShake(w)) {
       suikaSoundEngine.playCrateShake();
@@ -260,8 +273,11 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   // Unified Keyboard Controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const code = e.code;
       const curPhase = phaseRef.current;
+      const onButton =
+        e.target instanceof HTMLElement && e.target.closest('button, a, [role="button"]') !== null;
 
       if (code === 'KeyM' && !e.repeat) {
         e.preventDefault();
@@ -282,6 +298,8 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
 
       if (curPhase === 'gameover') {
         if ((code === 'Enter' || code === 'Space' || code === 'KeyR') && !e.repeat) {
+          if (performance.now() - gameOverAtRef.current < GAMEOVER_KEY_GUARD_MS) return;
+          if ((code === 'Enter' || code === 'Space') && onButton) return;
           e.preventDefault();
           startNewRun();
         }
@@ -314,6 +332,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
         return;
       }
       if ((code === 'Space' || code === 'Enter' || code === 'ArrowDown') && !e.repeat) {
+        if ((code === 'Space' || code === 'Enter') && onButton) return;
         e.preventDefault();
         handleDrop();
       }
@@ -349,15 +368,17 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = WORLD_WIDTH * dpr;
-    canvas.height = WORLD_HEIGHT * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pixelW = Math.max(1, Math.round(WORLD_WIDTH * dpr));
+    const pixelH = Math.max(1, Math.round(WORLD_HEIGHT * dpr));
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+    ctx.setTransform(pixelW / WORLD_WIDTH, 0, 0, pixelH / WORLD_HEIGHT, 0, 0);
 
     let rafId = 0;
     let lastTime = performance.now();
 
     const frame = (now: number) => {
-      const rawDt = Math.min((now - lastTime) / 1000, 0.05);
+      const rawDt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
 
       const curPhase = phaseRef.current;
@@ -416,37 +437,41 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           suikaSoundEngine.playDangerTick(step.dangerRatio);
         }
 
+        const newMelons = Math.max(0, w.watermelonsInRun - watermelonsPersistedRef.current);
         if (
           w.score > recordRef.current.bestScore ||
           w.highestTier > recordRef.current.bestTier ||
-          w.watermelonsInRun > 0
+          newMelons > 0
         ) {
           const updated = saveSuikaRecord({
             bestScore: w.score,
             bestTier: w.highestTier,
-            watermelonsCreated: Math.max(
-              recordRef.current.watermelonsCreated,
-              w.watermelonsInRun,
-            ),
+            watermelonsCreated: recordRef.current.watermelonsCreated + newMelons,
           });
+          watermelonsPersistedRef.current = w.watermelonsInRun;
           recordRef.current = updated;
           setRecord(updated);
         }
 
         if (step.gameOverTriggered) {
+          pendingEndRef.current = true;
           suikaSoundEngine.playGameOver();
+          const remainingMelons = Math.max(0, w.watermelonsInRun - watermelonsPersistedRef.current);
           const updated = saveSuikaRecord({
             bestScore: w.score,
             bestTier: w.highestTier,
             gamesPlayed: recordRef.current.gamesPlayed + 1,
-            watermelonsCreated: recordRef.current.watermelonsCreated + w.watermelonsInRun,
+            watermelonsCreated: recordRef.current.watermelonsCreated + remainingMelons,
           });
+          watermelonsPersistedRef.current = w.watermelonsInRun;
           recordRef.current = updated;
           setRecord(updated);
 
           const frozen = buildSummary(w);
           endBeatTimerRef.current = window.setTimeout(() => {
+            pendingEndRef.current = false;
             if (phaseRef.current === 'playing' && worldRef.current.isGameOver) {
+              gameOverAtRef.current = performance.now();
               setRunSummary(frozen);
               phaseRef.current = 'gameover';
               document.body.dataset.state = 'gameover';
@@ -475,7 +500,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   }, [buildSummary, clearTimers, showToast, syncHudFromWorld]);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const x = clientXToWorldX(e.clientX);
     if (x !== null) {
@@ -490,7 +515,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver) return;
     if (e.pointerType === 'mouse' || activePointerIdRef.current === e.pointerId) {
       const x = clientXToWorldX(e.clientX);
       if (x !== null) {
@@ -500,7 +525,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || worldRef.current.isGameOver) return;
     if (activePointerIdRef.current !== e.pointerId) return;
     const x = clientXToWorldX(e.clientX);
     if (x !== null) {
@@ -521,30 +546,29 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
   const canShake = phase === 'playing' && hud.shakeReady;
 
   return (
-    <main className="h-dvh w-screen overflow-hidden orchard-canvas-bg text-[#2C1E14] flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
+    <main className="h-dvh w-full overflow-hidden orchard-canvas-bg text-[#2C1E14] flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6 safe-pt safe-pb safe-px">
       <div className="w-full h-full max-w-[1140px] flex flex-col gap-2 sm:gap-3 lg:grid lg:grid-cols-[262px_minmax(0,1fr)_248px] lg:items-stretch lg:gap-7">
         {/* MOBILE COMPACT TOP HUD BAR */}
-        <div className="flex lg:hidden items-center justify-between gap-2 w-full max-w-[440px] mx-auto px-2.5 py-1.5 rounded-xl bg-[#FCF8F1] border border-[#DFC9AA] shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="flex lg:hidden items-center justify-between gap-1.5 w-full max-w-[440px] mx-auto px-2 py-1.5 rounded-xl bg-[#FCF8F1] border border-[#DFC9AA] shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
-              tabIndex={-1}
               data-testid="exit-hub-btn-mobile"
               aria-label="Quay về Khu Vườn Vật Lý chọn trò khác"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleExit();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#F2E6D2] hover:bg-[#E7D5B9] border border-[#D7BC96] text-[#2D7A4D] transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#F2E6D2] hover:bg-[#E7D5B9] border border-[#D7BC96] text-[#256D43] transition-colors cursor-pointer shrink-0"
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-4 h-4" aria-hidden="true" />
             </button>
 
-            <div>
-              <div className="text-[10px] font-semibold text-[#7A624E] leading-none">Điểm</div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold text-[#5A4635] leading-none">Điểm</div>
               <div
                 data-testid="suika-hud-score-mobile"
-                className="font-orchard text-base font-extrabold text-[#2C1E14] tabular-nums leading-tight"
+                className="font-orchard text-base font-extrabold text-[#2C1E14] tabular-nums leading-tight truncate"
               >
                 {hud.score.toLocaleString('vi-VN')}
               </div>
@@ -554,71 +578,71 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              tabIndex={-1}
               disabled={!canSwap}
               aria-label={`Đổi quả hiện tại với ${nextFruit.name}`}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleSwap();
               }}
-              className="h-9 px-2 inline-flex items-center gap-1 rounded-lg bg-[#F4E9D6] border border-[#DBC19B] text-[#2C1E14] text-xs font-bold transition-colors cursor-pointer disabled:opacity-45"
+              className="h-9 px-1.5 inline-flex items-center gap-1 rounded-lg bg-[#F4E9D6] border border-[#DBC19B] text-[#2C1E14] text-xs font-bold transition-colors cursor-pointer disabled:opacity-45"
             >
               <FruitIcon tier={hud.nextTier} size={18} />
-              <ArrowLeftRight className="w-3 h-3 text-[#7A624E]" />
+              <ArrowLeftRight className="w-3 h-3 text-[#5A4635]" aria-hidden="true" />
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               disabled={!canShake}
               aria-label={`Lắc hộp (còn ${hud.shakeCharges})`}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleShake();
               }}
-              className="h-9 px-2 inline-flex items-center gap-1 rounded-lg bg-[#F4E9D6] border border-[#DBC19B] text-[#2C1E14] text-xs font-bold tabular-nums transition-colors cursor-pointer disabled:opacity-40"
+              className="h-9 px-1.5 inline-flex items-center gap-1 rounded-lg bg-[#F4E9D6] border border-[#DBC19B] text-[#2C1E14] text-xs font-bold tabular-nums transition-colors cursor-pointer disabled:opacity-40"
             >
-              <Vibrate className="w-3.5 h-3.5 text-[#B86A14]" />
+              <Vibrate className="w-3.5 h-3.5 text-[#8F4E0B]" aria-hidden="true" />
               <span>{hud.shakeCharges}</span>
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+              aria-pressed={muted}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#F4E9D6] hover:bg-[#E9DAC0] border border-[#DBC19B] text-[#3D2B1D] transition-colors cursor-pointer"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#F4E9D6] hover:bg-[#E9DAC0] border border-[#DBC19B] text-[#3D2B1D] transition-colors cursor-pointer"
             >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {muted ? (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+              )}
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label="Tạm dừng trò chơi"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handlePause();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#F4E9D6] hover:bg-[#E9DAC0] border border-[#DBC19B] text-[#3D2B1D] transition-colors cursor-pointer"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#F4E9D6] hover:bg-[#E9DAC0] border border-[#DBC19B] text-[#3D2B1D] transition-colors cursor-pointer"
             >
-              <Pause className="w-4 h-4" />
+              <Pause className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label="Chơi lại từ đầu"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 startNewRun();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#F4E9D6] hover:bg-[#E9DAC0] border border-[#DBC19B] text-[#3D2B1D] transition-colors cursor-pointer"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#F4E9D6] hover:bg-[#E9DAC0] border border-[#DBC19B] text-[#3D2B1D] transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -631,23 +655,22 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           <div className="px-0.5 flex flex-col gap-1.5">
             <button
               type="button"
-              tabIndex={-1}
               data-testid="exit-hub-btn"
               aria-label="Quay về Khu Vườn Vật Lý chọn trò chơi khác"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleExit();
               }}
-              className="self-start h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg bg-[#FCF8F1] hover:bg-[#F3E7D4] border border-[#D7BC96] text-[#2D7A4D] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              className="self-start h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg bg-[#FCF8F1] hover:bg-[#F3E7D4] border border-[#D7BC96] text-[#256D43] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Khu Vườn Vật Lý · Đổi trò</span>
             </button>
             <div>
-              <h1 className="font-orchard text-2xl font-extrabold text-[#2C1E14] tracking-tight leading-tight whitespace-nowrap">
+              <h1 className="font-orchard text-2xl font-extrabold text-[#2C1E14] tracking-tight leading-tight">
                 Vườn Dưa Hấu
               </h1>
-              <p className="text-xs font-medium text-[#7A624E] mt-0.5">
+              <p className="text-xs font-medium text-[#5A4635] mt-0.5">
                 Ghép trái cây vật lý · Suika
               </p>
             </div>
@@ -656,9 +679,9 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           {/* Score & Live Combo Card */}
           <div className="rounded-2xl bg-[#FCF8F1] border border-[#DFC9AA] p-4 shadow-[0_2px_10px_rgba(74,45,19,0.05)]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#7A624E]">Điểm hiện tại</span>
+              <span className="text-xs font-semibold text-[#5A4635]">Điểm hiện tại</span>
               {hud.combo >= 2 && (
-                <span className="text-xs font-extrabold text-[#C8352B] tabular-nums">
+                <span className="text-xs font-extrabold text-[#B52D24] tabular-nums">
                   Combo ×{hud.combo}
                 </span>
               )}
@@ -674,14 +697,14 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
             <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#EFE4D2] overflow-hidden">
               <div
                 ref={comboBarRef}
-                className="h-full w-full rounded-full bg-[#D96B27] origin-left"
+                className="h-full w-full rounded-full bg-[#C85A17] origin-left"
                 style={{ transform: 'scaleX(0)' }}
               />
             </div>
 
             <div className="mt-2.5 pt-2.5 border-t border-[#ECDFC9] flex items-center justify-between text-xs">
-              <span className="text-[#7A624E] font-medium">Kỷ lục</span>
-              <span className="inline-flex items-center gap-1 font-bold text-[#9E5F12] tabular-nums">
+              <span className="text-[#5A4635] font-medium">Kỷ lục</span>
+              <span className="inline-flex items-center gap-1 font-bold text-[#8F4E0B] tabular-nums">
                 <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
                 {displayedBest.toLocaleString('vi-VN')}
               </span>
@@ -691,12 +714,11 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           {/* Next Fruit + Swap [C] */}
           <button
             type="button"
-            tabIndex={-1}
             data-testid="swap-fruit-btn"
             disabled={!canSwap}
             aria-label={`Đổi quả hiện tại với ${nextFruit.name} (phím C)`}
             onClick={(e) => {
-              e.currentTarget.blur();
+              if (e.detail > 0) e.currentTarget.blur();
               handleSwap();
             }}
             className="w-full rounded-2xl bg-[#FCF8F1] hover:bg-[#F5EBD9] disabled:opacity-60 border border-[#DFC9AA] p-3.5 text-left transition-colors cursor-pointer disabled:cursor-not-allowed shadow-[0_2px_10px_rgba(74,45,19,0.04)]"
@@ -707,18 +729,18 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
                   <FruitIcon tier={hud.nextTier} size={32} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-[#7A624E]">Quả tiếp theo</div>
+                  <div className="text-[11px] font-semibold text-[#5A4635]">Quả tiếp theo</div>
                   <div className="font-orchard text-sm font-bold text-[#2C1E14] truncate">
                     {nextFruit.name}
                   </div>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1 text-xs font-bold text-[#2D7A4D] whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-[#256D43] whitespace-nowrap">
                 <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>[C]</span>
               </span>
             </div>
-            <div className="mt-2 text-[11px] font-medium text-[#7F6752]">
+            <div className="mt-2 text-[11px] font-medium text-[#5E4938]">
               {hud.swappedThisTurn
                 ? 'Đã đổi trong lượt này · Thả quả để nạp lại'
                 : 'Bấm để hoán đổi quả đang cầm'}
@@ -728,21 +750,20 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           {/* Crate Shake [S] */}
           <button
             type="button"
-            tabIndex={-1}
             data-testid="shake-crate-btn"
             disabled={!canShake}
             aria-label={`Lắc hộp gỡ kẹt (còn ${hud.shakeCharges}/${MAX_SHAKE_CHARGES}, phím S)`}
             onClick={(e) => {
-              e.currentTarget.blur();
+              if (e.detail > 0) e.currentTarget.blur();
               handleShake();
             }}
             className="w-full rounded-2xl bg-[#FCF8F1] hover:bg-[#F5EBD9] disabled:opacity-50 border border-[#DFC9AA] px-4 py-3 text-left transition-colors cursor-pointer disabled:cursor-not-allowed shadow-[0_2px_10px_rgba(74,45,19,0.04)]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-sm font-bold text-[#2C1E14] whitespace-nowrap">
-                <Vibrate className="w-4 h-4 text-[#B86A14]" aria-hidden="true" />
+                <Vibrate className="w-4 h-4 text-[#8F4E0B]" aria-hidden="true" />
                 <span>Lắc hộp</span>
-                <span className="text-xs font-semibold text-[#8A705A]">[S]</span>
+                <span className="text-xs font-semibold text-[#5A4635]">[S]</span>
               </span>
               <span className="inline-flex items-center gap-1.5" aria-hidden="true">
                 {Array.from({ length: MAX_SHAKE_CHARGES }).map((_, idx) => (
@@ -751,13 +772,13 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
                     className={`w-2.5 h-2.5 rounded-full border ${
                       idx < hud.shakeCharges
                         ? 'bg-[#D97A1E] border-[#8F4B0B]'
-                        : 'bg-transparent border-[#CBB392]'
+                        : 'bg-transparent border-[#B59871]'
                     }`}
                   />
                 ))}
               </span>
             </div>
-            <div className="mt-1 text-[11px] font-medium text-[#7F6752]">
+            <div className="mt-1 text-[11px] font-medium text-[#5E4938]">
               Rung nhẹ thùng gỗ tạo chuỗi ghép · +1 mỗi 500 điểm
             </div>
           </button>
@@ -766,61 +787,62 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
-              tabIndex={-1}
               aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+              aria-pressed={muted}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 onToggleMute();
               }}
               className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-[#FCF8F1] hover:bg-[#F3E7D4] border border-[#DFC9AA] text-[#2C1E14] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               {muted ? (
-                <VolumeX className="w-4 h-4 text-[#8A705A]" />
+                <VolumeX className="w-4 h-4 text-[#5A4635]" aria-hidden="true" />
               ) : (
-                <Volume2 className="w-4 h-4 text-[#2D7A4D]" />
+                <Volume2 className="w-4 h-4 text-[#256D43]" aria-hidden="true" />
               )}
               <span>{muted ? 'Im lặng' : 'Âm thanh'}</span>
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               disabled={phase === 'gameover'}
               aria-label="Tạm dừng trò chơi"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handlePause();
               }}
               className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-[#FCF8F1] hover:bg-[#F3E7D4] disabled:opacity-45 border border-[#DFC9AA] text-[#2C1E14] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Pause className="w-4 h-4" />
+              <Pause className="w-4 h-4" aria-hidden="true" />
               <span>Tạm dừng</span>
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label="Chơi lại từ đầu"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 startNewRun();
               }}
               className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-[#FCF8F1] hover:bg-[#F3E7D4] border border-[#DFC9AA] text-[#2C1E14] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
               <span>Chơi lại</span>
             </button>
           </div>
         </section>
 
         {/* CENTER STAGE: HINOKI WOOD CRATE CANVAS */}
-        <div className="relative flex-1 min-h-0 min-w-0 w-full flex flex-col items-center justify-center">
+        <div
+          className="relative flex-1 min-h-0 min-w-0 w-full flex flex-col items-center justify-center"
+          style={{ containerType: 'size' }}
+        >
           <div
             className="relative flex items-center justify-center rounded-2xl overflow-hidden border-2 border-[#C8A77E] bg-[#F8F1E3]"
             style={{
               aspectRatio: `${WORLD_WIDTH} / ${WORLD_HEIGHT}`,
-              width: 'min(92vw, calc((100dvh - 138px) * 400 / 560), 500px)',
-              maxHeight: 'min(100%, 710px)',
+              width: `min(100cqw, calc(100cqh * ${WORLD_WIDTH} / ${WORLD_HEIGHT}), 500px)`,
+              maxHeight: '100%',
             }}
           >
             <canvas
@@ -837,7 +859,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerCancel}
-              className={`w-full h-full block touch-none ${
+              className={`w-full h-full block game-touch-surface ${
                 phase === 'playing' ? 'cursor-pointer' : 'cursor-default'
               }`}
             />
@@ -847,7 +869,7 @@ export function SuikaGame({ muted, onToggleMute, onExitToHub }: SuikaGameProps) 
               <div
                 role="status"
                 aria-live="polite"
-                className="absolute top-3 left-1/2 -translate-x-1/2 z-10 px-3.5 py-1.5 rounded-xl bg-[#2D7A4D] border border-[#7BD69E] text-white font-bold text-xs whitespace-nowrap animate-gentle-pop pointer-events-none"
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-10 max-w-[92%] text-center px-3.5 py-1.5 rounded-xl bg-[#1F653E] border border-[#7BD69E] text-white font-bold text-xs animate-gentle-pop pointer-events-none"
               >
                 {toastText}
               </div>

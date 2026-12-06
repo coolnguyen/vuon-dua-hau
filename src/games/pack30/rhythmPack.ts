@@ -202,8 +202,9 @@ export const festivalDrumsGame: Pack30GameDef<DrumsState> = {
     const flagColors = ['#EF4444', '#F59E0B', '#10B981', '#38BDF8', '#F43F5E'];
     for (let f = 1; f <= 8; f++) {
       const t = f / 10.5;
-      const fx = PACK_W * t;
-      const fy = 10 + 4 * t * (1 - t) * 18;
+      const omt = 1 - t;
+      const fx = 2 * omt * t * (PACK_W * 0.46) + t * t * PACK_W;
+      const fy = 10 + 2 * omt * t * 18;
       const sway = Math.sin(s.elapsed * 3.4 + f * 0.9) * 3.2;
       ctx.fillStyle = flagColors[f % flagColors.length];
       ctx.beginPath();
@@ -501,10 +502,11 @@ export const silkSlicerGame: Pack30GameDef<SilkState> = {
     }
 
     s.marks = s.marks.filter((m) => {
+      if (s.over) return true;
       m.x -= s.speed * dt;
       if (m.x < SHEAR_X - 42 && !m.done && m.kind === 'stitch') {
         m.done = true;
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(8);
         audio.playHurt();
@@ -679,6 +681,7 @@ interface DragonBoatState extends Pack30BaseState {
   spawnTimer: number;
   invuln: number;
   distance: number;
+  lastDistScore?: number;
   nextId: number;
 }
 
@@ -725,6 +728,7 @@ export const dragonBoatGame: Pack30GameDef<DragonBoatState> = {
     spawnTimer: 0.7,
     invuln: 0,
     distance: 0,
+    lastDistScore: 0,
     nextId: 3,
   }),
   step: (s, dt, input, juice, audio) => {
@@ -757,20 +761,29 @@ export const dragonBoatGame: Pack30GameDef<DragonBoatState> = {
       juice.sparkBurst(s.boatX, 366, '#BAE6FD', 7, 115, 40);
     }
 
-    // 2nd-order damped spring steering physics + hydrodynamic hull banking tilt
+    // 2nd-order damped spring steering physics (substepped for FPS invariance & stability)
     const targetX = RIVER_X[s.lane];
     const stiffness = 260;
     const damping = 18;
-    const ax = (targetX - s.boatX) * stiffness - s.boatVx * damping;
-    s.boatVx += ax * dt;
-    s.boatX += s.boatVx * dt;
+    const springSteps = Math.max(1, Math.ceil(dt * 120));
+    const h = dt / springSteps;
+    for (let i = 0; i < springSteps; i++) {
+      const ax = (targetX - s.boatX) * stiffness - s.boatVx * damping;
+      s.boatVx += ax * h;
+      s.boatX += s.boatVx * h;
+    }
     const desiredTilt = Math.max(-0.34, Math.min(0.34, s.boatVx * 0.00058));
-    s.boatTilt += (desiredTilt - s.boatTilt) * Math.min(1, 16 * dt);
+    s.boatTilt += (desiredTilt - s.boatTilt) * (1 - Math.exp(-16 * dt));
 
     const baseSpeed = 235 + Math.min(240, s.elapsed * 4.5);
     const speed = baseSpeed * (s.boostTimer > 0 ? 1.38 : 1);
     s.distance += speed * dt * 0.08;
-    s.score = Math.max(s.score, Math.floor(s.distance * 2));
+    const newDistScore = Math.floor(s.distance * 2);
+    const prevDistScore = s.lastDistScore ?? 0;
+    if (newDistScore > prevDistScore) {
+      s.score += newDistScore - prevDistScore;
+      s.lastDistScore = newDistScore;
+    }
 
     // Update scrolling stern wake trail
     s.wake.push({ x: s.boatX, y: 386 });
@@ -792,6 +805,7 @@ export const dragonBoatGame: Pack30GameDef<DragonBoatState> = {
 
     const boatY = 356;
     s.objs = s.objs.filter((o) => {
+      if (s.over) return true;
       o.y += speed * dt;
       if (o.y > PACK_H + 30) return false;
       if (Math.abs(o.y - boatY) < 28 && Math.abs(RIVER_X[o.lane] - s.boatX) < 30) {
@@ -807,7 +821,7 @@ export const dragonBoatGame: Pack30GameDef<DragonBoatState> = {
           return false;
         }
         if (s.invuln <= 0) {
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           s.boostTimer = 0;
           s.invuln = 0.95;
@@ -984,7 +998,7 @@ export const dragonBoatGame: Pack30GameDef<DragonBoatState> = {
     // Ornate Carved Festival Dragon Boat rotated by spring-bank tilt
     const bx = s.boatX;
     const by = 354;
-    const blink = s.invuln > 0 && Math.floor(s.elapsed * 18) % 2 === 0;
+    const blink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     const oarTempo = isBoost ? 22 : 14;
     const strokeSin = Math.sin(s.elapsed * oarTempo);
     const strokeCos = Math.cos(s.elapsed * oarTempo);
@@ -1197,7 +1211,7 @@ export const magnetMeteorGame: Pack30GameDef<MagnetState> = {
     const kd = (input.keys.has('ArrowRight') || input.keys.has('KeyD') ? 1 : 0) -
       (input.keys.has('ArrowLeft') || input.keys.has('KeyA') ? 1 : 0);
     if (kd !== 0) s.mx += kd * 360 * dt;
-    else if (input.pointerDown) s.mx += (input.pointerX - s.mx) * Math.min(1, 18 * dt);
+    else if (input.pointerDown) s.mx += (input.pointerX - s.mx) * (1 - Math.exp(-18 * dt));
     s.mx = Math.max(48, Math.min(PACK_W - 48, s.mx));
     s.vx = (s.mx - prevMx) / Math.max(0.001, dt);
 
@@ -1214,6 +1228,7 @@ export const magnetMeteorGame: Pack30GameDef<MagnetState> = {
     }
 
     s.stars = s.stars.filter((st) => {
+      if (s.over) return true;
       st.y += st.vy * dt;
       if (st.y >= 364 && st.y <= 406 && Math.abs(st.x - s.mx) <= 46) {
         if (st.pole === s.pole) {
@@ -1228,7 +1243,7 @@ export const magnetMeteorGame: Pack30GameDef<MagnetState> = {
           juice.popup(st.x, 356, `+${pts}`, '#FFF');
           audio.playScore(s.combo);
         } else {
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           juice.addShake(12);
           juice.addHitstop(0.045);
@@ -1637,6 +1652,7 @@ export const gravityRooftopsGame: Pack30GameDef<GravityRunState> = {
     });
 
     s.obs = s.obs.filter((o) => {
+      if (s.over) return true;
       o.x -= speed * dt;
       if (o.x + o.w < -24) return false;
 
@@ -1659,7 +1675,7 @@ export const gravityRooftopsGame: Pack30GameDef<GravityRunState> = {
           audio.playParry();
           return false;
         }
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(11);
         juice.addFlash('#EF4444', 0.3);

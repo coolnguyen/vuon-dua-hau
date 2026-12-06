@@ -21,11 +21,13 @@ export function loadKiteRecord(): KiteRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveKiteRecord(update: Partial<KiteRecord>): KiteRecord {
   const cur = loadKiteRecord();
   const next: KiteRecord = {
-    bestScore: Math.max(cur.bestScore, update.bestScore ?? 0),
-    bestDistance: Math.max(cur.bestDistance, update.bestDistance ?? 0),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(update.bestScore, 0)),
+    bestDistance: Math.max(cur.bestDistance, sanitizeNonNegInt(update.bestDistance, 0)),
   };
   mem = next;
   try {

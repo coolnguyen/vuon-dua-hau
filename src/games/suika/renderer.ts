@@ -12,6 +12,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from './constants';
+import { prefersReducedMotion } from '../../core/juice';
 import {
   type FruitBody,
   type MergeEvent,
@@ -308,61 +309,70 @@ export class SuikaRenderer {
   }
 
   updateEffects(dt: number): void {
-    this.elapsed += dt;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const safeDt = Math.min(dt, 0.05);
+    this.elapsed += safeDt;
+    const reduced = prefersReducedMotion();
+    const drag96 = Math.pow(0.96, safeDt * 60);
+    const drag94 = Math.pow(0.94, safeDt * 60);
+    const drag95 = Math.pow(0.95, safeDt * 60);
+
     for (let i = 0; i < this.motes.length; i++) {
       const m = this.motes[i];
-      m.y -= m.speedY * dt;
-      if (m.y < BOX_TOP + 12) {
-        m.y = BOX_BOTTOM - 16;
-        m.x = BOX_LEFT + 18 + Math.random() * (BOX_RIGHT - BOX_LEFT - 36);
+      if (!reduced) {
+        m.y -= m.speedY * safeDt;
+        if (m.y < BOX_TOP + 12) {
+          m.y = BOX_BOTTOM - 16;
+          m.x = BOX_LEFT + 18 + Math.random() * (BOX_RIGHT - BOX_LEFT - 36);
+        }
       }
     }
 
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
-      p.life -= dt;
+      p.life -= safeDt;
       if (p.life <= 0) {
         p.active = false;
         continue;
       }
       if (p.kind === 'drop') {
-        p.vy += 470 * dt;
-        p.vx *= 0.96;
+        p.vy += 470 * safeDt;
+        p.vx *= drag96;
       } else if (p.kind === 'sparkle') {
-        p.vy += 120 * dt;
-        p.rot += p.vrot * dt;
-        p.vx *= 0.96;
+        p.vy += 120 * safeDt;
+        p.rot += p.vrot * safeDt;
+        p.vx *= drag96;
       } else if (p.kind === 'leaf') {
-        p.vy += 185 * dt;
+        p.vy += 185 * safeDt;
         p.vy = Math.min(p.vy, 115);
-        p.vx = p.vx * 0.94 + Math.sin(this.elapsed * 8.5 + p.rot) * 18 * dt;
-        p.rot += p.vrot * dt;
+        p.vx = p.vx * drag94 + Math.sin(this.elapsed * 8.5 + p.rot) * 18 * safeDt;
+        p.rot += p.vrot * safeDt;
       } else {
-        p.vy += 90 * dt;
-        p.vx *= 0.95;
+        p.vy += 90 * safeDt;
+        p.vx *= drag95;
       }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.x += p.vx * safeDt;
+      p.y += p.vy * safeDt;
     }
 
     for (let i = 0; i < RING_POOL_SIZE; i++) {
       const r = this.rings[i];
       if (!r.active) continue;
-      r.life -= dt;
+      r.life -= safeDt;
       if (r.life <= 0) r.active = false;
     }
 
     for (let i = 0; i < POPUP_POOL_SIZE; i++) {
       const pop = this.popups[i];
       if (!pop.active) continue;
-      pop.life -= dt;
+      pop.life -= safeDt;
       if (pop.life <= 0) {
         pop.active = false;
         continue;
       }
       const progress = 1 - pop.life / pop.maxLife;
-      pop.y -= 52 * (1 - progress * 0.55) * dt;
+      pop.y -= 52 * (1 - progress * 0.55) * safeDt;
     }
   }
 
@@ -370,16 +380,18 @@ export class SuikaRenderer {
     ctx.save();
     ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-    if (world.crateRattleTimer > 0) {
-      const decay = world.crateRattleTimer / 0.44;
-      const swayX = Math.sin(this.elapsed * 52) * decay * 6.8;
-      const swayRot = Math.sin(this.elapsed * 46) * decay * 0.019;
-      ctx.translate(WORLD_WIDTH / 2 + swayX, WORLD_HEIGHT / 2);
-      ctx.rotate(swayRot);
-      ctx.translate(-WORLD_WIDTH / 2, -WORLD_HEIGHT / 2);
-    } else if (world.shakeTrauma > 0.005) {
-      const mag = world.shakeTrauma * world.shakeTrauma * 6.4;
-      ctx.translate(Math.sin(this.elapsed * 63) * mag, Math.cos(this.elapsed * 51) * mag);
+    if (!prefersReducedMotion()) {
+      if (world.crateRattleTimer > 0) {
+        const decay = world.crateRattleTimer / 0.44;
+        const swayX = Math.sin(this.elapsed * 52) * decay * 6.8;
+        const swayRot = Math.sin(this.elapsed * 46) * decay * 0.019;
+        ctx.translate(WORLD_WIDTH / 2 + swayX, WORLD_HEIGHT / 2);
+        ctx.rotate(swayRot);
+        ctx.translate(-WORLD_WIDTH / 2, -WORLD_HEIGHT / 2);
+      } else if (world.shakeTrauma > 0.005) {
+        const mag = world.shakeTrauma * world.shakeTrauma * 6.4;
+        ctx.translate(Math.sin(this.elapsed * 63) * mag, Math.cos(this.elapsed * 51) * mag);
+      }
     }
 
     this.drawCrateBack(ctx, world);

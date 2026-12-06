@@ -48,6 +48,7 @@ export interface BridgeWorld {
   spawnTimer: number;
   nextId: number;
   elapsed: number;
+  consecutiveCursed?: number;
   isGameOver: boolean;
 }
 
@@ -82,6 +83,7 @@ export function createBridgeWorld(): BridgeWorld {
     spawnTimer: 2.3,
     nextId: 2,
     elapsed: 0,
+    consecutiveCursed: 0,
     isGameOver: false,
   };
 }
@@ -95,6 +97,7 @@ export function triggerBridgeSnap(world: BridgeWorld): boolean {
 }
 
 export function setBridgeTargetX(world: BridgeWorld, x: number): void {
+  if (!Number.isFinite(x)) return;
   const half = BRIDGE_WIDTH / 2;
   world.bridgeTargetX = Math.max(half + 10, Math.min(GROVE_WIDTH - half - 10, x));
 }
@@ -105,26 +108,31 @@ export function stepBridgeWorld(
   moveDir: number,
   rng: () => number = Math.random,
 ): BridgeStepEvents {
-  const dt = Math.min(Math.max(rawDt, 0), 0.033);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
   const ev: BridgeStepEvents = { bounced: false, boostedBounce: false, scored: 0, missed: false, gameOver: false };
-  if (world.isGameOver) return ev;
+  if (world.isGameOver || dt <= 0) return ev;
 
   world.elapsed += dt;
   if (world.snapTimer > 0) world.snapTimer = Math.max(0, world.snapTimer - dt);
   if (world.snapCooldown > 0) world.snapCooldown = Math.max(0, world.snapCooldown - dt);
 
   // Move bridge smoothly (keyboard nudges targetX, pointer sets targetX directly)
-  if (moveDir !== 0) {
-    setBridgeTargetX(world, world.bridgeTargetX + moveDir * 440 * dt);
+  const safeMoveDir = Number.isFinite(moveDir) ? Math.max(-1, Math.min(1, moveDir)) : 0;
+  if (safeMoveDir !== 0) {
+    setBridgeTargetX(world, world.bridgeTargetX + safeMoveDir * 440 * dt);
   }
-  world.bridgeX += (world.bridgeTargetX - world.bridgeX) * Math.min(1, 20 * dt);
+  world.bridgeX += (world.bridgeTargetX - world.bridgeX) * (1 - Math.exp(-20 * dt));
 
-  // Damped harmonic spring oscillation for elastic bamboo sag
+  // Damped harmonic spring oscillation for elastic bamboo sag (substepped <= 1/120s for stability)
   const k = 220;
   const damping = 12;
-  const springAcc = -k * world.bridgeSag - damping * world.bridgeSagVel;
-  world.bridgeSagVel += springAcc * dt;
-  world.bridgeSag += world.bridgeSagVel * dt;
+  const springSteps = Math.max(1, Math.ceil(dt * 120));
+  const springH = dt / springSteps;
+  for (let s = 0; s < springSteps; s++) {
+    const springAcc = -k * world.bridgeSag - damping * world.bridgeSagVel;
+    world.bridgeSagVel += springAcc * springH;
+    world.bridgeSag += world.bridgeSagVel * springH;
+  }
 
   // Gently sway baskets horizontally for lively aim targeting
   const sway = Math.sin(world.elapsed * 0.85) * 26;
@@ -140,8 +148,13 @@ export function stepBridgeWorld(
     const interval = Math.max(0.95, 1.85 - world.elapsed * 0.018);
     world.spawnTimer = interval;
     const roll = rng();
-    const kind: JadePearl['kind'] =
+    const curCursed = world.consecutiveCursed ?? 0;
+    let kind: JadePearl['kind'] =
       world.elapsed > 3 && roll < 0.2 ? 'cursed' : roll > 0.78 ? 'gold' : 'jade';
+    if (kind === 'cursed' && curCursed >= 2) {
+      kind = 'jade';
+    }
+    world.consecutiveCursed = kind === 'cursed' ? curCursed + 1 : 0;
     world.pearls.push({
       id: world.nextId++,
       kind,
@@ -157,22 +170,27 @@ export function stepBridgeWorld(
   // Step pearls
   const nextPearls: JadePearl[] = [];
   for (const p of world.pearls) {
+    if (world.isGameOver) {
+      nextPearls.push(p);
+      continue;
+    }
+    const prevX = p.x;
     const prevY = p.y;
-    p.vy += GRAVITY * dt;
     p.x += p.vx * dt;
-    p.y += p.vy * dt;
+    p.y += p.vy * dt + 0.5 * GRAVITY * dt * dt;
+    p.vy += GRAVITY * dt;
 
     // Side bamboo wall reflections
     if (p.x - p.radius < 12) {
       p.x = 12 + p.radius;
-      p.vx = Math.abs(p.vx) * 0.9;
+      if (p.vx < 0) p.vx = Math.abs(p.vx) * 0.9;
     } else if (p.x + p.radius > GROVE_WIDTH - 12) {
       p.x = GROVE_WIDTH - 12 - p.radius;
-      p.vx = -Math.abs(p.vx) * 0.9;
+      if (p.vx > 0) p.vx = -Math.abs(p.vx) * 0.9;
     }
     if (p.y - p.radius < 10) {
       p.y = 10 + p.radius;
-      p.vy = Math.abs(p.vy) * 0.72;
+      if (p.vy < 0) p.vy = Math.abs(p.vy) * 0.72;
     }
 
     // Check basket capture (only after pearl has bounced off the bridge at least once)
@@ -201,15 +219,18 @@ export function stepBridgeWorld(
     }
     if (captured) continue;
 
-    // Continuous swept elastic bamboo bridge intersection (prevents fast-falling pearls tunneling past bridge)
+    // Continuous swept elastic bamboo bridge intersection with interpolated horizontal crossing hitX
     const half = BRIDGE_WIDTH / 2;
     const prevBottom = prevY + p.radius;
     const currBottom = p.y + p.radius;
     const sweptHit = prevBottom <= BRIDGE_Y + 8 && currBottom >= BRIDGE_Y - 6;
     const overlapHit = currBottom >= BRIDGE_Y - 6 && p.y - p.radius <= BRIDGE_Y + 18;
-    if (p.vy > 0 && (sweptHit || overlapHit) && Math.abs(p.x - world.bridgeX) <= half + p.radius * 0.65) {
+    const denom = currBottom - prevBottom;
+    const tHit = sweptHit && Math.abs(denom) > 1e-4 ? Math.max(0, Math.min(1, (BRIDGE_Y - prevBottom) / denom)) : 1;
+    const hitX = prevX + (p.x - prevX) * tHit;
+    if (p.vy > 0 && (sweptHit || overlapHit) && Math.abs(hitX - world.bridgeX) <= half + p.radius * 0.65) {
       if (p.kind === 'cursed') {
-        world.lives -= 1;
+        world.lives = Math.max(0, world.lives - 1);
         world.combo = 0;
         world.bridgeSag = 24;
         ev.missed = true;
@@ -219,9 +240,10 @@ export function stepBridgeWorld(
         }
         continue;
       }
-      const offsetNorm = Math.max(-1, Math.min(1, (p.x - world.bridgeX) / half));
+      const offsetNorm = Math.max(-1, Math.min(1, (hitX - world.bridgeX) / half));
       const boosted = world.snapTimer > 0;
       const upSpeed = boosted ? 575 : 495;
+      p.x = hitX;
       p.y = BRIDGE_Y - p.radius - 2;
       p.vy = -upSpeed;
       p.vx = offsetNorm * 285 + p.vx * 0.25;
@@ -235,7 +257,7 @@ export function stepBridgeWorld(
     // Bottom drop check (cursed stones are meant to be dodged, so dropping them is safe!)
     if (p.y - p.radius > GROVE_HEIGHT + 8) {
       if (p.kind !== 'cursed' && world.elapsed > 0.9) {
-        world.lives -= 1;
+        world.lives = Math.max(0, world.lives - 1);
         world.combo = 0;
         ev.missed = true;
         if (world.lives <= 0) {
@@ -260,9 +282,17 @@ export function stepBridgeWorld(
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy);
       const minDist = a.radius + b.radius;
-      if (dist > 0.001 && dist < minDist) {
-        const nx = dx / dist;
-        const ny = dy / dist;
+      if (dist < minDist) {
+        let nx: number;
+        let ny: number;
+        if (dist > 1e-5) {
+          nx = dx / dist;
+          ny = dy / dist;
+        } else {
+          const fallbackAngle = ((a.id + b.id) % 8) * (Math.PI / 4);
+          nx = Math.cos(fallbackAngle);
+          ny = Math.sin(fallbackAngle);
+        }
         const overlap = (minDist - dist) * 0.5;
         a.x -= nx * overlap;
         a.y -= ny * overlap;

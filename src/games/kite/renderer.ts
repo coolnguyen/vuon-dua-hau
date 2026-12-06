@@ -1,15 +1,20 @@
+import { prefersReducedMotion } from '../../core/juice';
 import { GROUND_Y, KITE_X, SKY_HEIGHT, SKY_WIDTH, type KiteWorld } from './physics';
+
+const HILL_WAVE_PERIOD = (Math.PI * 2) / 0.015;
 
 export class KiteRenderer {
   private elapsed = 0;
 
   update(dt: number): void {
-    this.elapsed += dt;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    this.elapsed += Math.min(dt, 0.05);
   }
 
   render(ctx: CanvasRenderingContext2D, world: KiteWorld): void {
     ctx.save();
     ctx.clearRect(0, 0, SKY_WIDTH, SKY_HEIGHT);
+    const reduced = prefersReducedMotion();
 
     // Bright sunlit azure sky
     const sky = ctx.createLinearGradient(0, 0, 0, SKY_HEIGHT);
@@ -25,8 +30,8 @@ export class KiteRenderer {
     ctx.arc(465, 74, 34, 0, Math.PI * 2);
     ctx.fill();
 
-    // Parallax rolling green rice-field hills
-    const hillShift = (world.distance * 2.2) % SKY_WIDTH;
+    // Parallax rolling green rice-field hills (modulo exact sine period prevents seam jump!)
+    const hillShift = (((world.distance * 2.2) % HILL_WAVE_PERIOD) + HILL_WAVE_PERIOD) % HILL_WAVE_PERIOD;
     ctx.fillStyle = '#9BC892';
     ctx.beginPath();
     ctx.moveTo(0, SKY_HEIGHT);
@@ -54,8 +59,9 @@ export class KiteRenderer {
       // Rising upward wind chevron lines
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.lineWidth = 2;
+      const animT = reduced ? 0 : this.elapsed * 130;
       for (let k = 0; k < 3; k++) {
-        const cy = GROUND_Y - ((this.elapsed * 130 + k * 95) % 280);
+        const cy = GROUND_Y - ((animT + k * 95) % 280);
         ctx.beginPath();
         ctx.moveTo(it.x - 14, cy + 8);
         ctx.lineTo(it.x, cy);
@@ -127,10 +133,10 @@ export class KiteRenderer {
     });
     ctx.stroke();
 
-    // Diamond Paper Kite
+    // Diamond Paper Kite (smooth 2.5Hz invulnerability opacity pulse instead of 7Hz binary flash)
     ctx.save();
-    if (world.invulnTimer > 0 && Math.floor(this.elapsed * 14) % 2 === 0) {
-      ctx.globalAlpha = 0.45;
+    if (world.invulnTimer > 0) {
+      ctx.globalAlpha = reduced ? 0.68 : 0.62 + 0.3 * Math.sin(this.elapsed * Math.PI * 5);
     }
     ctx.translate(KITE_X, world.kiteY);
     ctx.rotate(world.kiteAngle);

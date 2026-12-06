@@ -22,6 +22,7 @@ export class SlingshotRenderer {
     previewAngle: number,
     previewPower: number,
   ): void {
+    ctx.save();
     // Sunset terracotta sky
     const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
     sky.addColorStop(0, '#E99B6B');
@@ -201,6 +202,6 @@ export class SlingshotRenderer {
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 }

@@ -78,11 +78,12 @@ export interface FireworksWorld {
 }
 
 function createWavePods(wave: number, rng: () => number): SparkPod[] {
-  const count = Math.min(26, 11 + wave * 3);
+  const safeWave = Number.isFinite(wave) ? Math.max(1, Math.floor(wave)) : 1;
+  const count = Math.min(26, 11 + safeWave * 3);
   const pods: SparkPod[] = [];
   for (let i = 0; i < count; i++) {
     const angle = rng() * Math.PI * 2;
-    const speed = 28 + rng() * (26 + wave * 4);
+    const speed = 28 + rng() * (26 + safeWave * 4);
     pods.push({
       id: i + 1,
       x: 56 + rng() * (NIGHT_WIDTH - 112),
@@ -98,7 +99,8 @@ function createWavePods(wave: number, rng: () => number): SparkPod[] {
 }
 
 function getWaveQuota(wave: number, podCount: number): number {
-  return Math.min(podCount - 1, Math.max(7, Math.round(podCount * (0.58 + Math.min(0.24, (wave - 1) * 0.06)))));
+  const safeWave = Number.isFinite(wave) ? Math.max(1, Math.floor(wave)) : 1;
+  return Math.min(podCount - 1, Math.max(7, Math.round(podCount * (0.58 + Math.min(0.24, (safeWave - 1) * 0.06)))));
 }
 
 export function createFireworksWorld(
@@ -107,17 +109,20 @@ export function createFireworksWorld(
   maxChain = 0,
   rng: () => number = Math.random,
 ): FireworksWorld {
-  const pods = createWavePods(wave, rng);
+  const safeWave = Number.isFinite(wave) ? Math.max(1, Math.floor(wave)) : 1;
+  const safeScore = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
+  const safeMaxChain = Number.isFinite(maxChain) ? Math.max(0, Math.floor(maxChain)) : 0;
+  const pods = createWavePods(safeWave, rng);
   return {
-    wave,
-    score,
-    shellsLeft: 2 + (wave >= 3 ? 1 : 0),
+    wave: safeWave,
+    score: safeScore,
+    shellsLeft: 2 + (safeWave >= 3 ? 1 : 0),
     grandCharges: 1,
     grandSelected: false,
-    quota: getWaveQuota(wave, pods.length),
+    quota: getWaveQuota(safeWave, pods.length),
     ignitedInWave: 0,
     currentChain: 0,
-    maxChain,
+    maxChain: safeMaxChain,
     pods,
     shells: [],
     bursts: [],
@@ -137,6 +142,7 @@ export function toggleGrandShell(world: FireworksWorld): boolean {
 
 export function launchMortarShell(world: FireworksWorld, targetX: number, targetY: number): boolean {
   if (world.isGameOver || world.shellsLeft <= 0) return false;
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) return false;
   const tx = Math.max(36, Math.min(NIGHT_WIDTH - 36, targetX));
   const ty = Math.max(44, Math.min(340, targetY));
   const dx = tx - CANNON_X;
@@ -168,24 +174,14 @@ export function launchMortarShell(world: FireworksWorld, targetX: number, target
   return true;
 }
 
-function spawnBurst(
+function createBurstAndSparks(
   world: FireworksWorld,
   x: number,
   y: number,
   color: string,
   maxRadius: number,
   sparkCount: number,
-): void {
-  world.bursts.push({
-    id: world.nextId++,
-    x,
-    y,
-    radius: 10,
-    maxRadius,
-    color,
-    life: 0.72,
-    maxLife: 0.72,
-  });
+): ShockwaveBurst {
   for (let i = 0; i < sparkCount; i++) {
     const a = (Math.PI * 2 * i) / sparkCount;
     const sp = 55 + ((i * 29) % 105);
@@ -199,6 +195,16 @@ function spawnBurst(
       maxLife: 0.95,
     });
   }
+  return {
+    id: world.nextId++,
+    x,
+    y,
+    radius: 10,
+    maxRadius,
+    color,
+    life: 0.72,
+    maxLife: 0.72,
+  };
 }
 
 export function stepFireworksWorld(
@@ -206,9 +212,9 @@ export function stepFireworksWorld(
   rawDt: number,
   rng: () => number = Math.random,
 ): FireworksEvents {
-  const dt = Math.min(Math.max(rawDt, 0), 0.033);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
   const ev: FireworksEvents = { bursts: 0, waveCleared: false, gameOver: false };
-  if (world.isGameOver) return ev;
+  if (world.isGameOver || dt <= 0) return ev;
 
   // Drift floating spark pods gently within sky bounds
   for (const pod of world.pods) {
@@ -225,20 +231,25 @@ export function stepFireworksWorld(
     }
   }
 
-  // Advance parabolic ballistic mortar shells and detonate at apex
+  // Advance parabolic ballistic mortar shells with exact Velocity Verlet and detonate at apex
   const activeShells: MortarShell[] = [];
   for (const s of world.shells) {
-    s.vy += SHELL_GRAVITY * dt;
     s.x += s.vx * dt;
-    s.y += s.vy * dt;
+    s.y += s.vy * dt + 0.5 * SHELL_GRAVITY * dt * dt;
+    s.vy += SHELL_GRAVITY * dt;
     s.flightTimer -= dt;
-    s.trail.push({ x: s.x, y: s.y });
-    if (s.trail.length > 14) s.trail.shift();
+    const lastPt = s.trail[s.trail.length - 1];
+    if (!lastPt || Math.hypot(s.x - lastPt.x, s.y - lastPt.y) > 8) {
+      s.trail.push({ x: s.x, y: s.y });
+      if (s.trail.length > 14) s.trail.shift();
+    }
 
     const remainingDist = Math.hypot(s.targetX - s.x, s.targetY - s.y);
     if (s.flightTimer <= 0 || remainingDist <= 14) {
       const r = s.grand ? 108 : 74;
-      spawnBurst(world, s.targetX, s.targetY, s.grand ? '#FFD166' : '#FF9F43', r, s.grand ? 24 : 16);
+      world.bursts.push(
+        createBurstAndSparks(world, s.targetX, s.targetY, s.grand ? '#FFD166' : '#FF9F43', r, s.grand ? 24 : 16),
+      );
       ev.bursts += 1;
       continue;
     }
@@ -246,13 +257,14 @@ export function stepFireworksWorld(
   }
   world.shells = activeShells;
 
-  // Expand shockwave bursts, trigger chain reaction ignitions & radial air-blast nudge
+  // Expand shockwave bursts, queue chain-reaction bursts cleanly outside loop (frame-rate independent)
   const activeBursts: ShockwaveBurst[] = [];
+  const pendingBursts: ShockwaveBurst[] = [];
   for (const b of world.bursts) {
     b.life -= dt;
     if (b.life <= 0) continue;
-    const prog = 1 - b.life / b.maxLife;
-    b.radius = b.maxRadius * Math.min(1, prog * 1.45);
+    const prog = Math.max(0, 1 - b.life / b.maxLife);
+    b.radius = 10 + (b.maxRadius - 10) * Math.min(1, prog * 1.45);
 
     for (const pod of world.pods) {
       if (pod.ignited) continue;
@@ -265,7 +277,7 @@ export function stepFireworksWorld(
         world.currentChain += 1;
         world.maxChain = Math.max(world.maxChain, world.currentChain);
         world.score += 45 + world.currentChain * 25;
-        spawnBurst(world, pod.x, pod.y, pod.color, 68, 14);
+        pendingBursts.push(createBurstAndSparks(world, pod.x, pod.y, pod.color, 68, 14));
         ev.bursts += 1;
       } else if (d > 1 && d < b.radius * 1.85) {
         // Gentle radial pressure wave pushes near-miss floating pods organically
@@ -281,16 +293,17 @@ export function stepFireworksWorld(
     }
     activeBursts.push(b);
   }
-  world.bursts = activeBursts;
+  world.bursts = pendingBursts.length > 0 ? activeBursts.concat(pendingBursts) : activeBursts;
 
   // Update visual firework sparks
+  const sparkDrag = Math.exp(-1.5 * dt);
   world.sparks = world.sparks.filter((sp) => {
     sp.life -= dt;
     if (sp.life <= 0) return false;
-    sp.vy += 125 * dt;
-    sp.vx *= Math.exp(-1.5 * dt);
     sp.x += sp.vx * dt;
-    sp.y += sp.vy * dt;
+    sp.y += sp.vy * dt + 62.5 * dt * dt;
+    sp.vy += 125 * dt;
+    sp.vx *= sparkDrag;
     return true;
   });
 

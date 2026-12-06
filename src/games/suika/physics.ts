@@ -152,10 +152,16 @@ export function rollSpawnTier(rng: () => number = Math.random): number {
   return 0;
 }
 
+function clampTier(tier: number): number {
+  if (!Number.isFinite(tier)) return 0;
+  return Math.max(0, Math.min(MAX_TIER, Math.floor(tier)));
+}
+
 export function clampAimX(x: number, tier: number): number {
-  const radius = FRUITS[tier].radius;
+  const radius = FRUITS[clampTier(tier)].radius;
   const minX = BOX_LEFT + radius + 2;
   const maxX = BOX_RIGHT - radius - 2;
+  if (!Number.isFinite(x)) return (minX + maxX) * 0.5;
   return Math.max(minX, Math.min(maxX, x));
 }
 
@@ -164,6 +170,7 @@ export function injectJellyImpulse(
   impulseVel: number,
   normalAngle: number,
 ): void {
+  if (!Number.isFinite(impulseVel) || !Number.isFinite(normalAngle)) return;
   body.squashAngle = normalAngle;
   body.squashVel = Math.max(-7.5, Math.min(7.5, body.squashVel + impulseVel));
 }
@@ -187,14 +194,16 @@ export function createFruitBody(
       | 'joyTimer'
     >
   >,
+  rng: () => number = Math.random,
 ): FruitBody {
-  const spec = FRUITS[tier];
+  const safeTier = clampTier(tier);
+  const spec = FRUITS[safeTier];
   const inertia = 0.5 * spec.mass * spec.radius * spec.radius;
   return {
     id,
-    tier,
-    x,
-    y,
+    tier: safeTier,
+    x: Number.isFinite(x) ? x : WORLD_WIDTH * 0.5,
+    y: Number.isFinite(y) ? y : DROP_Y,
     vx: options?.vx ?? 0,
     vy: options?.vy ?? 0,
     angle: 0,
@@ -208,12 +217,12 @@ export function createFruitBody(
     squash: options?.squash ?? 0,
     squashVel: options?.squashVel ?? 0,
     squashAngle: options?.squashAngle ?? Math.PI / 2,
-    blinkTimer: 1.6 + Math.random() * 3.4,
+    blinkTimer: 1.6 + rng() * 3.4,
     isBlinking: false,
     flashTimer: options?.flashTimer ?? 0,
     joyTimer: options?.joyTimer ?? 0,
     impactTimer: 0,
-    breathPhase: Math.random() * Math.PI * 2,
+    breathPhase: rng() * Math.PI * 2,
     inDanger: false,
   };
 }
@@ -259,19 +268,23 @@ export function createSuikaWorld(rng: () => number = Math.random): SuikaWorld {
 }
 
 export function setAimX(world: SuikaWorld, rawX: number): void {
+  if (!Number.isFinite(rawX)) return;
   world.aimX = clampAimX(rawX, world.currentTier);
 }
 
 export function predictDropCenterY(world: SuikaWorld, x: number, tier: number): number {
-  const r = FRUITS[tier].radius;
+  const safeTier = clampTier(tier);
+  const r = FRUITS[safeTier].radius;
+  const safeX = clampAimX(x, safeTier);
   let landingCenterY = BOX_BOTTOM - r;
   for (let i = 0; i < world.bodies.length; i++) {
     const b = world.bodies[i];
-    const dx = Math.abs(b.x - x);
+    if (b.y < DROP_Y) continue;
+    const dx = Math.abs(b.x - safeX);
     const sumR = b.radius + r;
     if (dx < sumR) {
-      const contactCenterY = b.y - Math.sqrt(Math.max(0, sumR * sumR - dx * dx));
-      if (contactCenterY < landingCenterY && contactCenterY > DROP_Y) {
+      const contactCenterY = Math.max(DROP_Y, b.y - Math.sqrt(Math.max(0, sumR * sumR - dx * dx)));
+      if (contactCenterY < landingCenterY) {
         landingCenterY = contactCenterY;
       }
     }
@@ -324,17 +337,24 @@ export function dropCurrentFruit(
     return null;
   }
 
-  const tier = world.currentTier;
+  const tier = clampTier(world.currentTier);
   const spawnX = clampAimX(world.aimX, tier);
-  const body = createFruitBody(world.nextId++, tier, spawnX, DROP_Y, {
-    vx: (rng() - 0.5) * 8,
-    vy: 75,
-    omega: (rng() - 0.5) * 0.85,
-    hasSettled: false,
-    squash: -0.11,
-    squashVel: -1.1,
-    squashAngle: Math.PI / 2,
-  });
+  const body = createFruitBody(
+    world.nextId++,
+    tier,
+    spawnX,
+    DROP_Y,
+    {
+      vx: (rng() - 0.5) * 8,
+      vy: 75,
+      omega: (rng() - 0.5) * 0.85,
+      hasSettled: false,
+      squash: -0.11,
+      squashVel: -1.1,
+      squashAngle: Math.PI / 2,
+    },
+    rng,
+  );
 
   world.bodies.push(body);
   world.dropsCount += 1;
@@ -349,16 +369,46 @@ export function dropCurrentFruit(
 }
 
 export function computeMergePoints(newTier: number, isDoubleWatermelon: boolean, combo: number): number {
-  const base = isDoubleWatermelon ? WATERMELON_DOUBLE_BONUS : FRUITS[newTier].score;
-  const multiplier = 1 + Math.min(Math.max(0, combo - 1), 4) * 0.25;
+  const safeTier = clampTier(newTier);
+  const safeCombo = Number.isFinite(combo) ? combo : 1;
+  const base = isDoubleWatermelon ? WATERMELON_DOUBLE_BONUS : FRUITS[safeTier].score;
+  const multiplier = 1 + Math.min(Math.max(0, safeCombo - 1), 4) * 0.25;
   return Math.round(base * multiplier);
 }
 
-export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
-  const dt = Math.min(Math.max(rawDt, 0), MAX_DT);
+export function stepSuikaWorld(
+  world: SuikaWorld,
+  rawDt: number,
+  rng: () => number = Math.random,
+): StepResult {
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), MAX_DT) : 0;
   const merges: MergeEvent[] = [];
   const bumps: BumpEvent[] = [];
   let earnedShakeCharge = false;
+
+  if (dt <= 0) {
+    return {
+      merges,
+      bumps,
+      gameOverTriggered: false,
+      dangerRatio: Math.min(1, world.dangerTimer / DANGER_LIMIT_SECONDS),
+      earnedShakeCharge,
+    };
+  }
+
+  world.shakeTrauma = Math.max(0, world.shakeTrauma - dt * 2.0);
+  if (world.crateRattleTimer > 0) world.crateRattleTimer = Math.max(0, world.crateRattleTimer - dt);
+
+  if (world.isGameOver) {
+    updateVisualStatesOnly(world, dt, rng);
+    return {
+      merges,
+      bumps,
+      gameOverTriggered: false,
+      dangerRatio: Math.min(1, world.dangerTimer / DANGER_LIMIT_SECONDS),
+      earnedShakeCharge,
+    };
+  }
 
   const aimVel = dt > 0.0001 ? (world.aimX - world.prevAimX) / dt : 0;
   world.prevAimX = world.aimX;
@@ -367,14 +417,11 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
 
   if (world.dropperRecoil > 0) world.dropperRecoil = Math.max(0, world.dropperRecoil - dt * 5.5);
   if (world.swapAnimTimer > 0) world.swapAnimTimer = Math.max(0, world.swapAnimTimer - dt);
-
-  world.shakeTrauma = Math.max(0, world.shakeTrauma - dt * 2.0);
-  if (world.crateRattleTimer > 0) world.crateRattleTimer = Math.max(0, world.crateRattleTimer - dt);
   if (world.shakeCooldown > 0) world.shakeCooldown = Math.max(0, world.shakeCooldown - dt);
 
   if (world.hitstopTimer > 0) {
     world.hitstopTimer = Math.max(0, world.hitstopTimer - dt);
-    updateVisualStatesOnly(world, dt);
+    updateVisualStatesOnly(world, dt, rng);
     return {
       merges,
       bumps,
@@ -397,7 +444,7 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
       const pair = world.mergingPairs[i];
       pair.progress += dt / MERGE_FUSION_DURATION;
       if (pair.progress >= 1) {
-        const result = completeMergeFusion(world, pair);
+        const result = completeMergeFusion(world, pair, rng);
         merges.push(result.event);
         if (result.earnedShakeCharge) earnedShakeCharge = true;
       } else {
@@ -407,18 +454,24 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
     world.mergingPairs = remainingPairs;
   }
 
-  const subDt = dt / SUBSTEPS;
+  const substeps = Math.max(SUBSTEPS, Math.ceil(dt * 360));
+  const subDt = dt / substeps;
+  const subScale = subDt * 360;
+  const airDamp = Math.pow(AIR_DAMPING, subScale);
+  const angDamp = Math.pow(ANGULAR_DAMPING, subScale);
+  const sleepLinDamp = Math.pow(0.86, subScale);
+  const sleepAngDamp = Math.pow(0.84, subScale);
 
-  for (let step = 0; step < SUBSTEPS; step++) {
+  for (let step = 0; step < substeps; step++) {
     const bodies = world.bodies;
     const count = bodies.length;
 
     for (let i = 0; i < count; i++) {
       const b = bodies[i];
       b.vy += GRAVITY * subDt;
-      b.vx *= AIR_DAMPING;
-      b.vy *= AIR_DAMPING;
-      b.omega *= ANGULAR_DAMPING;
+      b.vx *= airDamp;
+      b.vy *= airDamp;
+      b.omega *= angDamp;
 
       if (
         b.hasSettled &&
@@ -426,8 +479,8 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
         Math.abs(b.omega) < 0.08 &&
         b.y + b.radius >= BOX_BOTTOM - 1.2
       ) {
-        b.vx *= 0.86;
-        b.omega *= 0.84;
+        b.vx *= sleepLinDamp;
+        b.omega *= sleepAngDamp;
       }
 
       b.x += b.vx * subDt;
@@ -526,9 +579,17 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
         }
 
         if (distSq < minDist * minDist) {
-          const dist = Math.sqrt(distSq) || 0.0001;
-          const nx = dx / dist;
-          const ny = dy / dist;
+          let nx: number;
+          let ny: number;
+          if (distSq > 1e-10) {
+            const dist = Math.sqrt(distSq);
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            const fallbackAngle = ((a.id + b.id) % 8) * (Math.PI / 4);
+            nx = Math.cos(fallbackAngle);
+            ny = Math.sin(fallbackAngle);
+          }
 
           a.hasSettled = true;
           b.hasSettled = true;
@@ -626,11 +687,21 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
           const minDist = a.radius + b.radius;
           const distSq = dx * dx + dy * dy;
           if (distSq < minDist * minDist) {
-            const dist = Math.sqrt(distSq) || 0.0001;
+            let dist: number;
+            let nx: number;
+            let ny: number;
+            if (distSq > 1e-10) {
+              dist = Math.sqrt(distSq);
+              nx = dx / dist;
+              ny = dy / dist;
+            } else {
+              dist = 0;
+              const fallbackAngle = ((a.id + b.id) % 8) * (Math.PI / 4);
+              nx = Math.cos(fallbackAngle);
+              ny = Math.sin(fallbackAngle);
+            }
             const overlap = minDist - dist;
             if (overlap > PENETRATION_SLOP) {
-              const nx = dx / dist;
-              const ny = dy / dist;
               const invMassSum = a.invMass + b.invMass;
               const corr = ((overlap - PENETRATION_SLOP) / invMassSum) * 0.72;
               a.x -= nx * corr * a.invMass;
@@ -647,7 +718,7 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
     }
   }
 
-  updateVisualStatesOnly(world, dt);
+  updateVisualStatesOnly(world, dt, rng);
 
   let anyAboveDanger = false;
   for (const b of world.bodies) {
@@ -683,6 +754,7 @@ export function stepSuikaWorld(world: SuikaWorld, rawDt: number): StepResult {
 function completeMergeFusion(
   world: SuikaWorld,
   pair: MergingPair,
+  rng: () => number = Math.random,
 ): { event: MergeEvent; earnedShakeCharge: boolean } {
   const isDoubleWatermelon = pair.tier === MAX_TIER;
   const newTier = isDoubleWatermelon ? MAX_TIER : pair.tier + 1;
@@ -696,10 +768,12 @@ function completeMergeFusion(
   const pointsAwarded = computeMergePoints(newTier, isDoubleWatermelon, world.combo);
   world.score += pointsAwarded;
 
-  while (world.score >= world.nextShakeMilestone) {
-    world.nextShakeMilestone += SHAKE_CHARGE_SCORE_STEP;
-    if (world.shakeCharges < MAX_SHAKE_CHARGES) {
-      world.shakeCharges += 1;
+  if (Number.isFinite(world.score) && world.score >= world.nextShakeMilestone) {
+    const steps = Math.floor((world.score - world.nextShakeMilestone) / SHAKE_CHARGE_SCORE_STEP) + 1;
+    world.nextShakeMilestone += steps * SHAKE_CHARGE_SCORE_STEP;
+    const prevCharges = world.shakeCharges;
+    world.shakeCharges = Math.min(MAX_SHAKE_CHARGES, world.shakeCharges + steps);
+    if (world.shakeCharges > prevCharges) {
       earnedShakeCharge = true;
     }
   }
@@ -725,17 +799,24 @@ function completeMergeFusion(
     );
     const clampedY = Math.min(BOX_BOTTOM - nextSpec.radius, pair.midY);
 
-    const mergedBody = createFruitBody(world.nextId++, newTier, clampedX, clampedY, {
-      vx: pair.vx,
-      vy: pair.vy,
-      omega: pair.omega,
-      hasSettled: true,
-      squash: 0.22,
-      squashVel: -4.8,
-      squashAngle: Math.PI / 2,
-      flashTimer: 0.11,
-      joyTimer: 0.85,
-    });
+    const mergedBody = createFruitBody(
+      world.nextId++,
+      newTier,
+      clampedX,
+      clampedY,
+      {
+        vx: pair.vx,
+        vy: pair.vy,
+        omega: pair.omega,
+        hasSettled: true,
+        squash: 0.22,
+        squashVel: -4.8,
+        squashAngle: Math.PI / 2,
+        flashTimer: 0.11,
+        joyTimer: 0.85,
+      },
+      rng,
+    );
     world.bodies.push(mergedBody);
 
     const blastRadius = nextSpec.radius * 2.25;
@@ -748,7 +829,7 @@ function completeMergeFusion(
         const proximity = 1 - d / blastRadius;
         const force = proximity * (88 + newTier * 15);
         other.vx += (odx / d) * force;
-        other.vy += (ody / d) * force - 22;
+        other.vy += (ody / d) * force - 22 * proximity;
         injectJellyImpulse(other, proximity * 3.1, Math.atan2(ody, odx));
       }
     }
@@ -761,7 +842,7 @@ function completeMergeFusion(
         const proximity = 1 - d / 300;
         const force = proximity * 260;
         other.vx += (odx / d) * force;
-        other.vy += (ody / d) * force - 70;
+        other.vy += (ody / d) * force - 70 * proximity;
         injectJellyImpulse(other, proximity * 4.5, Math.atan2(ody, odx));
       }
     }
@@ -796,8 +877,12 @@ function completeMergeFusion(
   };
 }
 
-function updateVisualStatesOnly(world: SuikaWorld, dt: number): void {
-  const springSteps = 2;
+function updateVisualStatesOnly(
+  world: SuikaWorld,
+  dt: number,
+  rng: () => number = Math.random,
+): void {
+  const springSteps = Math.max(2, Math.ceil(dt * 120));
   const h = dt / springSteps;
 
   for (let i = 0; i < world.bodies.length; i++) {
@@ -828,7 +913,7 @@ function updateVisualStatesOnly(world: SuikaWorld, dt: number): void {
     if (b.blinkTimer <= 0) {
       if (b.isBlinking) {
         b.isBlinking = false;
-        b.blinkTimer = 2.0 + Math.random() * 3.8;
+        b.blinkTimer = 2.0 + rng() * 3.8;
       } else {
         b.isBlinking = true;
         b.blinkTimer = 0.13;

@@ -245,7 +245,7 @@ export const oneStepDungeonGame: Pack30GameDef<OneStepDungeonState> = {
     s.elapsed += dt;
 
     // Smooth visual glide for hero and monsters
-    const lerp = Math.min(1, dt * 16);
+    const lerp = 1 - Math.exp(-16 * dt);
     s.vpx += (s.px - s.vpx) * lerp;
     s.vpy += (s.py - s.vpy) * lerp;
     for (const m of s.monsters) {
@@ -1124,8 +1124,9 @@ export const bladeForgeGame: Pack30GameDef<BladeForgeState> = {
     ctx.stroke();
 
     // Animated rising furnace embers
+    const emberSpan = PACK_W - 160;
     for (let i = 0; i < 20; i++) {
-      const ex = 80 + ((i * 73 + Math.sin(s.elapsed * 2.4 + i) * 26) % (PACK_W - 160));
+      const ex = 80 + ((((i * 73 + Math.sin(s.elapsed * 2.4 + i) * 26) % emberSpan) + emberSpan) % emberSpan);
       const ey = 312 - ((s.elapsed * (46 + (i % 4) * 16) + i * 37) % 200);
       ctx.fillStyle = `rgba(253, 186, 116, ${0.28 + heatIntensity * 0.52})`;
       ctx.beginPath();
@@ -1449,10 +1450,8 @@ const fogIslandGame: Pack30GameDef<FogIslandState> = {
     const speed = 185;
     if (vx !== 0 || vy !== 0) {
       const targetAngle = Math.atan2(vy, vx);
-      let diff = targetAngle - s.facingAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      s.facingAngle += diff * Math.min(1, dt * 12);
+      const diff = Math.atan2(Math.sin(targetAngle - s.facingAngle), Math.cos(targetAngle - s.facingAngle));
+      s.facingAngle += diff * (1 - Math.exp(-12 * dt));
       s.walkCycle += dt * 12;
     }
 
@@ -1463,12 +1462,25 @@ const fogIslandGame: Pack30GameDef<FogIslandState> = {
     if (s.trail.length > 12) s.trail.shift();
 
     for (let i = 0; i < s.entities.length; i++) {
+      if (s.over) break;
       const e = s.entities[i];
       if (e.kind === 'curse') {
         e.x += e.vx * dt;
         e.y += e.vy * dt;
-        if (e.x < 32 || e.x > PACK_W - 32) e.vx *= -1;
-        if (e.y < 32 || e.y > PACK_H - 32) e.vy *= -1;
+        if (e.x < 32) {
+          e.x = 32;
+          if (e.vx < 0) e.vx = -e.vx;
+        } else if (e.x > PACK_W - 32) {
+          e.x = PACK_W - 32;
+          if (e.vx > 0) e.vx = -e.vx;
+        }
+        if (e.y < 32) {
+          e.y = 32;
+          if (e.vy < 0) e.vy = -e.vy;
+        } else if (e.y > PACK_H - 32) {
+          e.y = PACK_H - 32;
+          if (e.vy > 0) e.vy = -e.vy;
+        }
       }
 
       const d = Math.hypot(e.x - s.px, e.y - s.py);
@@ -1497,7 +1509,7 @@ const fogIslandGame: Pack30GameDef<FogIslandState> = {
             s.entities.push(spawnFogEntity(s.rng, s.px, s.py, 'curse'));
           }
         } else if (s.invuln <= 0) {
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           s.invuln = 1.0;
           audio.playHurt();
@@ -1510,6 +1522,7 @@ const fogIslandGame: Pack30GameDef<FogIslandState> = {
           if (s.lives <= 0) {
             s.over = true;
             s.overReason = `Bị Tượng Nguyền hạ gục sau khi mở ${s.chestsFound} rương.`;
+            break;
           }
         }
       }
@@ -1648,7 +1661,7 @@ const fogIslandGame: Pack30GameDef<FogIslandState> = {
     drawFloatingEmbers(ctx, PACK_W, PACK_H, s.elapsed, 12, '#6EE7B7', 23);
 
     // Explorer carrying a directional flickering torch with walking stride bob
-    const blink = s.invuln > 0 && Math.floor(s.elapsed * 14) % 2 === 0;
+    const blink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     const stepBob = Math.sin(s.walkCycle) * 1.6;
     ctx.save();
     ctx.translate(s.px, s.py + stepBob);

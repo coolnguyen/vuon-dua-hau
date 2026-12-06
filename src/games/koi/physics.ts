@@ -59,6 +59,7 @@ export function createPockets(): PondPocket[] {
 }
 
 function buildRoundBalls(round: number): PondBall[] {
+  const safeRound = Number.isFinite(round) ? Math.max(1, Math.floor(round)) : 1;
   const cx = POND_WIDTH * 0.5;
   const balls: PondBall[] = [
     {
@@ -76,10 +77,10 @@ function buildRoundBalls(round: number): PondBall[] {
   ];
 
   let nextId = 2;
-  const count = Math.min(8, 4 + round);
+  const count = Math.min(8, 4 + safeRound);
   const topY = 178;
   // Arrange lotus & gold orbs in clean symmetric pond formations per round
-  const rows = round % 2 === 1 ? [1, 2, 3, 2] : [2, 3, 2, 1];
+  const rows = safeRound % 2 === 1 ? [1, 2, 3, 2] : [2, 3, 2, 1];
   let placed = 0;
   for (let r = 0; r < rows.length && placed < count; r++) {
     const cols = rows[r];
@@ -104,8 +105,8 @@ function buildRoundBalls(round: number): PondBall[] {
   }
 
   // Add 1-2 static garden stones from round 2+
-  if (round >= 2) {
-    const stoneOffsets = round >= 4 ? [-115, 115] : [round % 2 === 0 ? -105 : 105];
+  if (safeRound >= 2) {
+    const stoneOffsets = safeRound >= 4 ? [-115, 115] : [safeRound % 2 === 0 ? -105 : 105];
     for (const dx of stoneOffsets) {
       balls.push({
         id: nextId++,
@@ -126,12 +127,13 @@ function buildRoundBalls(round: number): PondBall[] {
 }
 
 export function createKoiWorld(round = 1): KoiWorld {
+  const safeRound = Number.isFinite(round) ? Math.max(1, Math.floor(round)) : 1;
   return {
-    balls: buildRoundBalls(round),
+    balls: buildRoundBalls(safeRound),
     pockets: createPockets(),
-    round,
+    round: safeRound,
     score: 0,
-    shotsLeft: 5 + Math.min(2, Math.floor(round / 2)),
+    shotsLeft: 5 + Math.min(2, Math.floor(safeRound / 2)),
     orbsPocketed: 0,
     rippleCharges: 1,
     phase: 'aiming',
@@ -156,6 +158,7 @@ export function getRemainingTargets(world: KoiWorld): number {
 
 export function launchKoiShot(world: KoiWorld, angle: number, power: number): boolean {
   if (world.isGameOver || world.phase !== 'aiming' || world.shotsLeft <= 0) return false;
+  if (!Number.isFinite(angle) || !Number.isFinite(power)) return false;
   const koi = getKoiBall(world);
   const clampedPower = Math.max(0.18, Math.min(1, power));
   const speed = clampedPower * MAX_LAUNCH_SPEED;
@@ -174,6 +177,9 @@ export function triggerWaterRipple(world: KoiWorld): boolean {
   if (world.isGameOver || world.rippleCharges <= 0) return false;
   const koi = getKoiBall(world);
   world.rippleCharges -= 1;
+  if (world.phase === 'aiming') {
+    world.shotCombo = 0;
+  }
   // Push all nearby orbs radially outward from Koi with a clean wave impulse
   for (const b of world.balls) {
     if (b.kind === 'koi' || b.kind === 'stone' || b.pocketed) continue;
@@ -206,15 +212,18 @@ export interface KoiShotPreview {
 /**
  * Exact analytical swept-circle raycast for the Koi cue ball.
  * Computes the first impact against pond orbs, stones, or wooden cushion banks,
- * returning ghost-ball center, target deflection vector, and cue tangent deflection.
+ * returning ghost-ball center, target deflection vector, and true unequal-mass inelastic cue deflection.
  */
 export function predictKoiShot(world: KoiWorld, angle: number, power: number): KoiShotPreview {
   const koi = getKoiBall(world);
-  const dx = Math.cos(angle);
-  const dy = Math.sin(angle);
-  const clampedPower = Math.max(0.18, Math.min(1, power));
-  // Effective gliding reach under exponential water drag (speed / WATER_DRAG)
-  const maxDist = Math.min(460, (clampedPower * MAX_LAUNCH_SPEED) / WATER_DRAG);
+  const safeAngle = Number.isFinite(angle) ? angle : -Math.PI / 2;
+  const safePower = Number.isFinite(power) ? power : 0.72;
+  const dx = Math.cos(safeAngle);
+  const dy = Math.sin(safeAngle);
+  const clampedPower = Math.max(0.18, Math.min(1, safePower));
+  // Exact gliding reach under exponential drag stopping at STOP_SPEED: (v0 - STOP_SPEED) / WATER_DRAG
+  const v0 = clampedPower * MAX_LAUNCH_SPEED;
+  const maxDist = Math.min(460, Math.max(0, (v0 - STOP_SPEED) / WATER_DRAG));
 
   let bestT = maxDist;
   let hitKind: KoiShotPreview['hitKind'] = 'none';
@@ -230,7 +239,7 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
 
   if (dx < -1e-5) {
     const t = (minX - koi.x) / dx;
-    if (t > 0 && t < bestT) {
+    if (t >= 0 && t < bestT) {
       bestT = t;
       hitKind = 'bank';
       bankNormalX = 1;
@@ -238,7 +247,7 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
     }
   } else if (dx > 1e-5) {
     const t = (maxX - koi.x) / dx;
-    if (t > 0 && t < bestT) {
+    if (t >= 0 && t < bestT) {
       bestT = t;
       hitKind = 'bank';
       bankNormalX = -1;
@@ -247,7 +256,7 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
   }
   if (dy < -1e-5) {
     const t = (minY - koi.y) / dy;
-    if (t > 0 && t < bestT) {
+    if (t >= 0 && t < bestT) {
       bestT = t;
       hitKind = 'bank';
       bankNormalX = 0;
@@ -255,7 +264,7 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
     }
   } else if (dy > 1e-5) {
     const t = (maxY - koi.y) / dy;
-    if (t > 0 && t < bestT) {
+    if (t >= 0 && t < bestT) {
       bestT = t;
       hitKind = 'bank';
       bankNormalX = 0;
@@ -275,7 +284,7 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
     const disc = proj * proj - c;
     if (disc < 0) continue;
     const t = -proj - Math.sqrt(disc);
-    if (t > 0.5 && t < bestT) {
+    if (t > 1e-4 && t < bestT) {
       bestT = t;
       hitKind = 'ball';
       hitBall = b;
@@ -291,10 +300,14 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
     const nLen = Math.hypot(nx, ny) || 1;
     const unx = nx / nLen;
     const uny = ny / nLen;
+    const restitution = 0.91;
 
     if (hitBall.kind === 'stone') {
-      // Elastic reflection off static garden stone
+      // Inelastic reflection off static garden stone (e = 0.91)
       const dot = dx * unx + dy * uny;
+      const rx = dx - (1 + restitution) * dot * unx;
+      const ry = dy - (1 + restitution) * dot * uny;
+      const rLen = Math.hypot(rx, ry) || 1;
       return {
         contactX,
         contactY,
@@ -302,17 +315,22 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
         hitTargetKind: 'stone',
         targetX: hitBall.x,
         targetY: hitBall.y,
-        targetDirX: dx - 2 * dot * unx,
-        targetDirY: dy - 2 * dot * uny,
-        cueDeflectX: dx - 2 * dot * unx,
-        cueDeflectY: dy - 2 * dot * uny,
+        targetDirX: rx / rLen,
+        targetDirY: ry / rLen,
+        cueDeflectX: rx / rLen,
+        cueDeflectY: ry / rLen,
       };
     }
 
-    // Cue tangent deflection (orthogonal to impact normal, aligned with incoming cue direction)
-    const t1x = -uny;
-    const t1y = unx;
-    const sign = dx * t1x + dy * t1y >= 0 ? 1 : -1;
+    // True unequal-mass inelastic cue deflection (e = 0.91)
+    const vn = dx * unx + dy * uny;
+    const tx = -uny;
+    const ty = unx;
+    const vt = dx * tx + dy * ty;
+    const alpha = (koi.mass - restitution * hitBall.mass) / (koi.mass + hitBall.mass);
+    const rawDeflectX = alpha * vn * unx + vt * tx;
+    const rawDeflectY = alpha * vn * uny + vt * ty;
+    const defLen = Math.hypot(rawDeflectX, rawDeflectY) || 1;
     return {
       contactX,
       contactY,
@@ -322,23 +340,25 @@ export function predictKoiShot(world: KoiWorld, angle: number, power: number): K
       targetY: hitBall.y,
       targetDirX: unx,
       targetDirY: uny,
-      cueDeflectX: t1x * sign,
-      cueDeflectY: t1y * sign,
+      cueDeflectX: rawDeflectX / defLen,
+      cueDeflectY: rawDeflectY / defLen,
     };
   }
 
   if (hitKind === 'bank') {
+    const bankRestitution = 0.84;
     const dot = dx * bankNormalX + dy * bankNormalY;
-    const rx = dx - 2 * dot * bankNormalX;
-    const ry = dy - 2 * dot * bankNormalY;
+    const rx = dx - (1 + bankRestitution) * dot * bankNormalX;
+    const ry = dy - (1 + bankRestitution) * dot * bankNormalY;
+    const rLen = Math.hypot(rx, ry) || 1;
     return {
       contactX,
       contactY,
       hitKind: 'bank',
-      targetDirX: rx,
-      targetDirY: ry,
-      cueDeflectX: rx,
-      cueDeflectY: ry,
+      targetDirX: rx / rLen,
+      targetDirY: ry / rLen,
+      cueDeflectX: rx / rLen,
+      cueDeflectY: ry / rLen,
     };
   }
 
@@ -364,20 +384,44 @@ export function advanceKoiRound(world: KoiWorld): void {
 }
 
 export function stepKoiWorld(world: KoiWorld, rawDt: number): KoiStepEvents {
-  const dt = Math.min(Math.max(rawDt, 0), MAX_DT);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), MAX_DT) : 0;
   const events: KoiStepEvents = { hits: [], pocketed: [], roundCleared: false, gameOver: false };
-  if (world.isGameOver) return events;
+  if (world.isGameOver || dt <= 0) return events;
 
-  const substeps = 4;
+  const substeps = Math.max(4, Math.ceil(dt * 360));
   const sdt = dt / substeps;
   const dragFactor = Math.exp(-WATER_DRAG * sdt);
+  // Exact integral of v0 * e^(-k*t) over [0, sdt] is v0 * (1 - e^(-k*sdt)) / k
+  const dispScale = (1 - dragFactor) / WATER_DRAG;
+
+  const clampToBanks = (b: PondBall, bounce: boolean) => {
+    const minX = BANK_MARGIN + b.radius;
+    const maxX = POND_WIDTH - BANK_MARGIN - b.radius;
+    const minY = BANK_MARGIN + b.radius;
+    const maxY = POND_HEIGHT - BANK_MARGIN - b.radius;
+
+    if (b.x < minX) {
+      b.x = minX;
+      if (bounce && b.vx < 0) b.vx = Math.abs(b.vx) * 0.84;
+    } else if (b.x > maxX) {
+      b.x = maxX;
+      if (bounce && b.vx > 0) b.vx = -Math.abs(b.vx) * 0.84;
+    }
+    if (b.y < minY) {
+      b.y = minY;
+      if (bounce && b.vy < 0) b.vy = Math.abs(b.vy) * 0.84;
+    } else if (b.y > maxY) {
+      b.y = maxY;
+      if (bounce && b.vy > 0) b.vy = -Math.abs(b.vy) * 0.84;
+    }
+  };
 
   for (let s = 0; s < substeps; s++) {
-    // 1. Integrate velocities & bank cushion bounces
+    // 1. Integrate velocities with exact exponential water drag & bank cushion bounces
     for (const b of world.balls) {
       if (b.pocketed || b.kind === 'stone') continue;
-      b.x += b.vx * sdt;
-      b.y += b.vy * sdt;
+      b.x += b.vx * dispScale;
+      b.y += b.vy * dispScale;
       b.vx *= dragFactor;
       b.vy *= dragFactor;
 
@@ -385,73 +429,67 @@ export function stepKoiWorld(world: KoiWorld, rawDt: number): KoiStepEvents {
       if (b.kind === 'koi' && spd > 18) {
         b.facingAngle = Math.atan2(b.vy, b.vx);
       }
-
-      const minX = BANK_MARGIN + b.radius;
-      const maxX = POND_WIDTH - BANK_MARGIN - b.radius;
-      const minY = BANK_MARGIN + b.radius;
-      const maxY = POND_HEIGHT - BANK_MARGIN - b.radius;
-
-      if (b.x < minX) {
-        b.x = minX;
-        b.vx = Math.abs(b.vx) * 0.84;
-      } else if (b.x > maxX) {
-        b.x = maxX;
-        b.vx = -Math.abs(b.vx) * 0.84;
-      }
-      if (b.y < minY) {
-        b.y = minY;
-        b.vy = Math.abs(b.vy) * 0.84;
-      } else if (b.y > maxY) {
-        b.y = maxY;
-        b.vy = -Math.abs(b.vy) * 0.84;
-      }
+      clampToBanks(b, true);
     }
 
-    // 2. Elastic 2D ball-ball & ball-stone collisions
-    for (let i = 0; i < world.balls.length; i++) {
-      const a = world.balls[i];
-      if (a.pocketed) continue;
-      for (let j = i + 1; j < world.balls.length; j++) {
-        const b = world.balls[j];
-        if (b.pocketed) continue;
-        if (a.kind === 'stone' && b.kind === 'stone') continue;
+    // 2. Elastic 2D ball-ball & ball-stone collisions (2 passes for crisp multi-ball clusters)
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < world.balls.length; i++) {
+        const a = world.balls[i];
+        if (a.pocketed) continue;
+        for (let j = i + 1; j < world.balls.length; j++) {
+          const b = world.balls[j];
+          if (b.pocketed) continue;
+          if (a.kind === 'stone' && b.kind === 'stone') continue;
 
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy);
-        const minDist = a.radius + b.radius;
-        if (dist > 0.001 && dist < minDist) {
-          const nx = dx / dist;
-          const ny = dy / dist;
-          const overlap = minDist - dist;
-          const invA = a.kind === 'stone' ? 0 : 1 / a.mass;
-          const invB = b.kind === 'stone' ? 0 : 1 / b.mass;
-          const invSum = invA + invB;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          const minDist = a.radius + b.radius;
+          if (dist < minDist) {
+            let nx: number;
+            let ny: number;
+            if (dist > 1e-5) {
+              nx = dx / dist;
+              ny = dy / dist;
+            } else {
+              const fallbackAngle = ((a.id + b.id) % 8) * (Math.PI / 4);
+              nx = Math.cos(fallbackAngle);
+              ny = Math.sin(fallbackAngle);
+            }
+            const overlap = minDist - dist;
+            const invA = a.kind === 'stone' ? 0 : 1 / a.mass;
+            const invB = b.kind === 'stone' ? 0 : 1 / b.mass;
+            const invSum = invA + invB;
 
-          a.x -= nx * overlap * (invA / invSum);
-          a.y -= ny * overlap * (invA / invSum);
-          b.x += nx * overlap * (invB / invSum);
-          b.y += ny * overlap * (invB / invSum);
+            a.x -= nx * overlap * (invA / invSum);
+            a.y -= ny * overlap * (invA / invSum);
+            b.x += nx * overlap * (invB / invSum);
+            b.y += ny * overlap * (invB / invSum);
 
-          const rvx = b.vx - a.vx;
-          const rvy = b.vy - a.vy;
-          const velAlongNormal = rvx * nx + rvy * ny;
-          if (velAlongNormal < 0) {
-            const restitution = 0.91;
-            const impulse = (-(1 + restitution) * velAlongNormal) / invSum;
-            a.vx -= impulse * invA * nx;
-            a.vy -= impulse * invA * ny;
-            b.vx += impulse * invB * nx;
-            b.vy += impulse * invB * ny;
-            if (Math.abs(velAlongNormal) > 40) {
-              events.hits.push({
-                x: a.x + nx * a.radius,
-                y: a.y + ny * a.radius,
-                speed: Math.abs(velAlongNormal),
-              });
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const velAlongNormal = rvx * nx + rvy * ny;
+            if (velAlongNormal < 0) {
+              const restitution = 0.91;
+              const impulse = (-(1 + restitution) * velAlongNormal) / invSum;
+              a.vx -= impulse * invA * nx;
+              a.vy -= impulse * invA * ny;
+              b.vx += impulse * invB * nx;
+              b.vy += impulse * invB * ny;
+              if (pass === 0 && Math.abs(velAlongNormal) > 40) {
+                events.hits.push({
+                  x: a.x + nx * a.radius,
+                  y: a.y + ny * a.radius,
+                  speed: Math.abs(velAlongNormal),
+                });
+              }
             }
           }
         }
+      }
+      for (const b of world.balls) {
+        if (!b.pocketed && b.kind !== 'stone') clampToBanks(b, false);
       }
     }
 

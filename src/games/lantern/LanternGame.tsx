@@ -37,6 +37,8 @@ import { type LanternRecord, loadRecord, saveRecord } from './storage';
 import { OrbIcon } from './OrbIcon';
 import { type ModalMode, type RunSummary, StatusModal } from './StatusModal';
 
+const MODAL_KEY_GUARD_MS = 350;
+
 type ActivePhase = 'playing' | 'paused' | 'gameover';
 
 interface HudSnapshot {
@@ -72,6 +74,10 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   const phaseRef = useRef<ActivePhase>('playing');
   const modalModeRef = useRef<ModalMode | null>(null);
   const recordRef = useRef<LanternRecord>(record);
+  const runStartBestRef = useRef<number>(record.bestScore);
+  const runIdRef = useRef<number>(1);
+  const pendingEndRef = useRef<boolean>(false);
+  const modalOpenedAtRef = useRef<number>(0);
   const keysHeldRef = useRef<Set<string>>(new Set());
   const activePointerIdRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -131,6 +137,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
       window.clearTimeout(endBeatTimerRef.current);
       endBeatTimerRef.current = null;
     }
+    pendingEndRef.current = false;
   }, []);
 
   const showToast = useCallback((msg: string, ms = 2400) => {
@@ -186,7 +193,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
     return {
       score: w.score,
       bestScore: Math.max(prevBest, w.score),
-      isNewBest: w.score > 0 && w.score >= prevBest,
+      isNewBest: w.score > 0 && w.score > runStartBestRef.current,
       stageIndex: w.stageIndex,
       stageBonus,
       orbsLeft: w.orbsLeft,
@@ -198,6 +205,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
 
   const startNewRun = useCallback(() => {
     clearTimers();
+    runIdRef.current += 1;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -207,6 +215,8 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
     const fresh = createWorld(0);
     worldRef.current = fresh;
     rendererRef.current.resetEffects();
+    runStartBestRef.current = recordRef.current.bestScore;
+    modalOpenedAtRef.current = 0;
     setToastText(null);
     setModalMode(null);
     modalModeRef.current = null;
@@ -226,7 +236,14 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   }, [clearTimers, onExitToHub]);
 
   const handlePause = useCallback(() => {
-    if (phaseRef.current !== 'playing' || modalModeRef.current === 'stage_clear') return;
+    if (
+      phaseRef.current !== 'playing' ||
+      modalModeRef.current !== null ||
+      worldRef.current.isGameOver ||
+      pendingEndRef.current
+    ) {
+      return;
+    }
     keysHeldRef.current.clear();
     activePointerIdRef.current = null;
     setRunSummary(buildSummary(worldRef.current));
@@ -252,6 +269,8 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   }, []);
 
   const handleNextStage = useCallback(() => {
+    clearTimers();
+    runIdRef.current += 1;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -267,10 +286,12 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
     setPhase('playing');
     syncHudFromWorld(w);
     showToast(`Màn ${w.stageIndex + 1}: ${STAGES[w.stageIndex % STAGES.length].name}`, 2400);
-  }, [showToast, syncHudFromWorld]);
+  }, [clearTimers, showToast, syncHudFromWorld]);
 
   const handleToggleSplit = useCallback(() => {
-    if (phaseRef.current !== 'playing' || modalModeRef.current !== null) return;
+    if (phaseRef.current !== 'playing' || modalModeRef.current !== null || pendingEndRef.current) {
+      return;
+    }
     const w = worldRef.current;
     if (toggleSplitOrb(w)) {
       soundEngine.playToggleSplit();
@@ -279,7 +300,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   }, [syncHudFromWorld]);
 
   const handlePrimaryFireOrPulse = useCallback(() => {
-    if (phaseRef.current !== 'playing' || modalModeRef.current !== null) return;
+    if (phaseRef.current !== 'playing' || modalModeRef.current !== null || pendingEndRef.current) {
+      return;
+    }
     const w = worldRef.current;
 
     if (w.shotPhase === 'aiming') {
@@ -309,23 +332,29 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
     }
   }, [syncHudFromWorld]);
 
-  const screenToWorld = useCallback((clientX: number, clientY: number): { x: number; y: number } | null => {
-    const canvas = canvasRef.current;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    return {
-      x: ((clientX - rect.left) / rect.width) * WORLD_WIDTH,
-      y: ((clientY - rect.top) / rect.height) * WORLD_HEIGHT,
-    };
-  }, []);
+  const screenToWorld = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const canvas = canvasRef.current;
+      if (!canvas) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        x: ((clientX - rect.left) / rect.width) * WORLD_WIDTH,
+        y: ((clientY - rect.top) / rect.height) * WORLD_HEIGHT,
+      };
+    },
+    [],
+  );
 
   // Unified Keyboard Controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const code = e.code;
       const curPhase = phaseRef.current;
       const curModal = modalModeRef.current;
+      const onButton =
+        e.target instanceof HTMLElement && e.target.closest('button, a, [role="button"]') !== null;
 
       if (code === 'KeyM' && !e.repeat) {
         e.preventDefault();
@@ -335,6 +364,8 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
 
       if (curModal === 'stage_clear') {
         if ((code === 'Enter' || code === 'Space') && !e.repeat) {
+          if (performance.now() - modalOpenedAtRef.current < MODAL_KEY_GUARD_MS) return;
+          if (onButton) return;
           e.preventDefault();
           handleNextStage();
         }
@@ -354,6 +385,8 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
 
       if (curPhase === 'gameover') {
         if ((code === 'Enter' || code === 'Space' || code === 'KeyR') && !e.repeat) {
+          if (performance.now() - modalOpenedAtRef.current < MODAL_KEY_GUARD_MS) return;
+          if ((code === 'Enter' || code === 'Space') && onButton) return;
           e.preventDefault();
           startNewRun();
         }
@@ -381,6 +414,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
         return;
       }
       if ((code === 'Space' || code === 'Enter' || code === 'ArrowDown') && !e.repeat) {
+        if ((code === 'Space' || code === 'Enter') && onButton) return;
         e.preventDefault();
         handlePrimaryFireOrPulse();
       }
@@ -424,15 +458,17 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = WORLD_WIDTH * dpr;
-    canvas.height = WORLD_HEIGHT * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pixelW = Math.max(1, Math.round(WORLD_WIDTH * dpr));
+    const pixelH = Math.max(1, Math.round(WORLD_HEIGHT * dpr));
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+    ctx.setTransform(pixelW / WORLD_WIDTH, 0, 0, pixelH / WORLD_HEIGHT, 0, 0);
 
     let rafId = 0;
     let lastTime = performance.now();
 
     const frame = (now: number) => {
-      const rawDt = Math.min((now - lastTime) / 1000, 0.05);
+      const rawDt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
 
       const curPhase = phaseRef.current;
@@ -443,7 +479,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
       if (curPhase === 'playing' && curModal !== 'stage_clear') {
         frozenRenderedRef.current = null;
 
-        if (w.shotPhase === 'aiming') {
+        if (w.shotPhase === 'aiming' && !pendingEndRef.current) {
           const keys = keysHeldRef.current;
           const steerLeft = keys.has('ArrowLeft') || keys.has('KeyA');
           const steerRight = keys.has('ArrowRight') || keys.has('KeyD');
@@ -501,11 +537,16 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           setRecord(updated);
         }
 
-        if (ev.stageCleared) {
+        if (ev.stageCleared && !pendingEndRef.current) {
+          pendingEndRef.current = true;
+          const capturedRunId = runIdRef.current;
           soundEngine.playStageClear(ev.stageCleared.isFinalStage);
           const updated = saveRecord({
             bestScore: w.score,
-            bestStage: Math.min(STAGES.length, w.stageIndex + (ev.stageCleared.isFinalStage ? 1 : 2)),
+            bestStage: Math.min(
+              STAGES.length,
+              w.stageIndex + (ev.stageCleared.isFinalStage ? 1 : 2),
+            ),
             bestShotCombo: w.bestShotCombo,
             totalLanternsLit: recordRef.current.totalLanternsLit + getTotalLotusCount(w),
             gamesPlayed: ev.stageCleared.isFinalStage
@@ -519,6 +560,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           const isFinal = ev.stageCleared.isFinalStage;
 
           endBeatTimerRef.current = window.setTimeout(() => {
+            pendingEndRef.current = false;
+            if (runIdRef.current !== capturedRunId || phaseRef.current !== 'playing') return;
+            modalOpenedAtRef.current = performance.now();
             setRunSummary(frozen);
             if (isFinal) {
               setModalMode('victory');
@@ -531,7 +575,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
               modalModeRef.current = 'stage_clear';
             }
           }, 420);
-        } else if (ev.gameOverTriggered) {
+        } else if (ev.gameOverTriggered && !pendingEndRef.current) {
+          pendingEndRef.current = true;
+          const capturedRunId = runIdRef.current;
           soundEngine.playGameOver();
           const updated = saveRecord({
             bestScore: w.score,
@@ -544,7 +590,13 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
 
           const frozen = buildSummary(w, 0);
           endBeatTimerRef.current = window.setTimeout(() => {
-            if (phaseRef.current === 'playing' && worldRef.current.isGameOver) {
+            pendingEndRef.current = false;
+            if (
+              runIdRef.current === capturedRunId &&
+              phaseRef.current === 'playing' &&
+              worldRef.current.isGameOver
+            ) {
+              modalOpenedAtRef.current = performance.now();
               setRunSummary(frozen);
               setModalMode('gameover');
               modalModeRef.current = 'gameover';
@@ -576,7 +628,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   }, [buildSummary, clearTimers, showToast, syncHudFromWorld]);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== 'playing' || modalModeRef.current !== null) return;
+    if (phaseRef.current !== 'playing' || modalModeRef.current !== null || pendingEndRef.current) {
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const w = worldRef.current;
 
@@ -598,7 +652,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== 'playing' || modalModeRef.current !== null) return;
+    if (phaseRef.current !== 'playing' || modalModeRef.current !== null || pendingEndRef.current) {
+      return;
+    }
     const w = worldRef.current;
     if (w.shotPhase !== 'aiming') return;
     if (e.pointerType === 'mouse' || activePointerIdRef.current === e.pointerId) {
@@ -610,7 +666,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (phaseRef.current !== 'playing' || modalModeRef.current !== null) return;
+    if (phaseRef.current !== 'playing' || modalModeRef.current !== null || pendingEndRef.current) {
+      return;
+    }
     if (activePointerIdRef.current !== e.pointerId) return;
     const w = worldRef.current;
     const pt = screenToWorld(e.clientX, e.clientY);
@@ -630,7 +688,8 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
   const stageMeta = STAGES[hud.stageIndex % STAGES.length];
   const displayedBest = Math.max(record.bestScore, hud.score);
   const lotusRemaining = Math.max(0, hud.lotusTotal - hud.lotusLit);
-  const lotusProgressPct = hud.lotusTotal > 0 ? Math.round((hud.lotusLit / hud.lotusTotal) * 100) : 0;
+  const lotusProgressPct =
+    hud.lotusTotal > 0 ? Math.round((hud.lotusLit / hud.lotusTotal) * 100) : 0;
   const canToggleSplit =
     phase === 'playing' &&
     modalMode === null &&
@@ -643,44 +702,43 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
     hud.pulseAvailable;
 
   return (
-    <main className="h-dvh w-screen overflow-hidden courtyard-bg flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6">
+    <main className="h-dvh w-full overflow-hidden courtyard-bg flex flex-col items-center justify-center p-2 sm:p-4 lg:p-6 safe-pt safe-pb safe-px">
       <div className="w-full h-full max-w-[1180px] flex flex-col gap-2 sm:gap-3 lg:grid lg:grid-cols-[268px_minmax(0,1fr)_248px] lg:items-stretch lg:gap-7">
         {/* MOBILE COMPACT TOP HUD BAR */}
-        <div className="flex lg:hidden items-center justify-between gap-2 w-full max-w-[490px] mx-auto px-2.5 py-1.5 rounded-xl bg-[#142430] border border-[#284356] shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex lg:hidden items-center justify-between gap-1.5 w-full max-w-[490px] mx-auto px-2 py-1.5 rounded-xl bg-[#142430] border border-[#284356] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              tabIndex={-1}
               data-testid="exit-hub-btn-mobile"
               aria-label="Quay về Khu Vườn Vật Lý chọn trò khác"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleExit();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#F5AA33] transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#F5AA33] transition-colors cursor-pointer shrink-0"
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-4 h-4" aria-hidden="true" />
             </button>
 
-            <div>
-              <div className="text-[10px] font-semibold text-[#8EA7B8] leading-none">Điểm</div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold text-[#A5BFCE] leading-none">Điểm</div>
               <div
                 data-testid="hud-score-mobile"
-                className="font-display text-base font-extrabold text-[#F6F1E5] tabular-nums leading-tight"
+                className="font-display text-base font-extrabold text-[#F6F1E5] tabular-nums leading-tight truncate"
               >
                 {hud.score.toLocaleString('vi-VN')}
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <OrbIcon kind="lotus" size={18} />
+            <div className="flex items-center gap-1 shrink-0">
+              <OrbIcon kind="lotus" size={16} />
               <div className="tabular-nums text-xs font-bold text-[#FFD166]">
                 {hud.lotusLit}/{hud.lotusTotal}
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <OrbIcon kind="orb" size={16} />
+            <div className="hidden xs:flex sm:flex items-center gap-1 shrink-0">
+              <OrbIcon kind="orb" size={15} />
               <div className="tabular-nums text-xs font-bold text-[#DDF4FF]">{hud.orbsLeft}</div>
             </div>
           </div>
@@ -688,60 +746,62 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              tabIndex={-1}
               disabled={!canToggleSplit}
+              aria-pressed={hud.splitSelected}
               aria-label={`Chọn Bi Chẻ Đôi (còn ${hud.splitCharges})`}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleToggleSplit();
               }}
-              className={`h-9 px-2 inline-flex items-center gap-1 rounded-lg border text-xs font-bold tabular-nums transition-colors cursor-pointer disabled:opacity-40 ${
+              className={`h-9 px-1.5 inline-flex items-center gap-1 rounded-lg border text-xs font-bold tabular-nums transition-colors cursor-pointer disabled:opacity-40 ${
                 hud.splitSelected
                   ? 'bg-[#1D5441] border-[#4CE39B] text-[#E6FFF3]'
                   : 'bg-[#1B3040] border-[#2C4A5E] text-[#9BEBC5]'
               }`}
             >
-              <OrbIcon kind="split" size={16} />
+              <OrbIcon kind="split" size={15} />
               <span>{hud.splitCharges}</span>
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+              aria-pressed={muted}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#D7E4EC] transition-colors cursor-pointer"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#D7E4EC] transition-colors cursor-pointer"
             >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {muted ? (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+              )}
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label="Tạm dừng trò chơi"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handlePause();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#D7E4EC] transition-colors cursor-pointer"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#D7E4EC] transition-colors cursor-pointer"
             >
-              <Pause className="w-4 h-4" />
+              <Pause className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label="Chơi lại từ đầu"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 startNewRun();
               }}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#D7E4EC] transition-colors cursor-pointer"
+              className="w-9 h-9 touch-target inline-flex items-center justify-center rounded-lg bg-[#1B3040] hover:bg-[#233E52] border border-[#2C4A5E] text-[#D7E4EC] transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -754,11 +814,10 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           <div className="px-0.5 flex flex-col gap-1.5">
             <button
               type="button"
-              tabIndex={-1}
               data-testid="exit-hub-btn"
               aria-label="Quay về Khu Vườn Vật Lý chọn trò chơi khác"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handleExit();
               }}
               className="self-start h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg bg-[#162937] hover:bg-[#1E3749] border border-[#2D4D62] text-[#F5AA33] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
@@ -767,10 +826,10 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
               <span>Khu Vườn Vật Lý · Đổi trò</span>
             </button>
             <div>
-              <h1 className="font-display text-2xl font-extrabold text-[#F6F1E5] tracking-tight leading-tight whitespace-nowrap">
+              <h1 className="font-display text-2xl font-extrabold text-[#F6F1E5] tracking-tight leading-tight">
                 Đèn Lồng Rừng Tre
               </h1>
-              <p className="text-xs font-medium text-[#9BB4C4] mt-0.5 truncate">
+              <p className="text-xs font-medium text-[#A5BFCE] mt-0.5 truncate">
                 Màn {hud.stageIndex + 1}/{STAGES.length} · {stageMeta.name}
               </p>
             </div>
@@ -779,7 +838,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           {/* Score & Lotus Target Progress */}
           <div className="rounded-2xl bg-[#142430] border border-[#284356] p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#92AAB9]">Điểm hiện tại</span>
+              <span className="text-xs font-semibold text-[#A5BFCE]">Điểm hiện tại</span>
               {hud.shotHits >= 3 && hud.shotPhase === 'flying' && (
                 <span className="text-xs font-extrabold text-[#FFD166] tabular-nums">
                   Chuỗi ×{hud.shotHits}
@@ -810,13 +869,13 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
                   style={{ transform: `scaleX(${lotusProgressPct / 100})` }}
                 />
               </div>
-              <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#8DA5B5]">
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#A5BFCE]">
                 <span>
                   {lotusRemaining === 0
                     ? 'Đã thắp sáng tất cả!'
                     : `Còn ${lotusRemaining} đèn cần thắp`}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[#D8A54B] tabular-nums font-semibold">
+                <span className="inline-flex items-center gap-1 text-[#F2BD5C] tabular-nums font-semibold">
                   <Trophy className="w-3 h-3" aria-hidden="true" />
                   {displayedBest.toLocaleString('vi-VN')}
                 </span>
@@ -827,7 +886,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           {/* Remaining Dew Orbs */}
           <div className="rounded-2xl bg-[#142430] border border-[#284356] px-4 py-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#92AAB9]">Bi Sương còn lại</span>
+              <span className="text-xs font-semibold text-[#A5BFCE]">Bi Sương còn lại</span>
               <span
                 data-testid="hud-orbs"
                 className="font-display text-base font-extrabold text-[#DDF4FF] tabular-nums"
@@ -839,10 +898,10 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
               {Array.from({ length: Math.max(10, hud.orbsLeft) }).map((_, i) => (
                 <span
                   key={i}
-                  className={`w-3.5 h-3.5 rounded-full border transition-all ${
+                  className={`w-3.5 h-3.5 rounded-full border transition-colors ${
                     i < hud.orbsLeft
                       ? 'bg-[#C7ECFF] border-[#FFFFFF]'
-                      : 'bg-transparent border-[#345368]'
+                      : 'bg-transparent border-[#3C5F77]'
                   }`}
                 />
               ))}
@@ -852,13 +911,12 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           {/* Tactical Ability 1: Split-Orb [C] */}
           <button
             type="button"
-            tabIndex={-1}
             data-testid="split-orb-btn"
             disabled={!canToggleSplit}
             aria-pressed={hud.splitSelected}
             aria-label={`Chọn Bi Chẻ Đôi (còn ${hud.splitCharges}/${MAX_SPLIT_CHARGES} viên, phím C)`}
             onClick={(e) => {
-              e.currentTarget.blur();
+              if (e.detail > 0) e.currentTarget.blur();
               handleToggleSplit();
             }}
             className={`w-full rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
@@ -871,7 +929,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
               <span className="inline-flex items-center gap-2 text-sm font-bold text-[#F3EEE2] whitespace-nowrap">
                 <OrbIcon kind="split" size={20} />
                 <span>Bi Chẻ Đôi</span>
-                <span className="text-xs font-semibold text-[#8FB2C4]">[C]</span>
+                <span className="text-xs font-semibold text-[#A5BFCE]">[C]</span>
               </span>
               <span className="inline-flex items-center gap-1.5" aria-hidden="true">
                 {Array.from({ length: MAX_SPLIT_CHARGES }).map((_, idx) => (
@@ -880,13 +938,13 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
                     className={`w-2.5 h-2.5 rounded-full border ${
                       idx < hud.splitCharges
                         ? 'bg-[#4CE39B] border-[#C9FFE5]'
-                        : 'bg-transparent border-[#37586D]'
+                        : 'bg-transparent border-[#456B84]'
                     }`}
                   />
                 ))}
               </span>
             </div>
-            <div className="mt-1 text-[11px] font-medium text-[#9EB7C7]">
+            <div className="mt-1 text-[11px] font-medium text-[#A8C2D2]">
               {hud.splitSelected
                 ? 'Đang nạp! Tách thành 2 bi ngay lần chạm đầu'
                 : hud.splitCharges > 0
@@ -898,24 +956,23 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           {/* Tactical Ability 2: Mid-Flight Chime Pulse [Space] */}
           <button
             type="button"
-            tabIndex={-1}
             data-testid="chime-pulse-btn"
             disabled={!canTriggerPulse}
             aria-label="Kích hoạt Sóng Âm Chuông giữa không trung (phím Space)"
             onClick={(e) => {
-              e.currentTarget.blur();
+              if (e.detail > 0) e.currentTarget.blur();
               handlePrimaryFireOrPulse();
             }}
             className={`w-full rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer disabled:cursor-default ${
               canTriggerPulse
                 ? 'bg-[#3C2E14] hover:bg-[#4B3918] border-[#F5AA33] text-[#FFF7DE]'
-                : 'bg-[#142430] border-[#284356] text-[#9EB7C7] opacity-75'
+                : 'bg-[#142430] border-[#284356] text-[#A8C2D2] opacity-75'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-sm font-bold whitespace-nowrap">
                 <Radio
-                  className={`w-4 h-4 ${canTriggerPulse ? 'text-[#FFD166]' : 'text-[#6A889B]'}`}
+                  className={`w-4 h-4 ${canTriggerPulse ? 'text-[#FFD166]' : 'text-[#89A7B9]'}`}
                   aria-hidden="true"
                 />
                 <span>Sóng Chuông</span>
@@ -924,7 +981,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
                 {canTriggerPulse ? 'Space · Sẵn sàng' : '1 lần / phát'}
               </span>
             </div>
-            <div className="mt-1 text-[11px] font-medium text-[#9BB4C4]">
+            <div className="mt-1 text-[11px] font-medium text-[#A5BFCE]">
               Bấm khi bi đang bay để đẩy nhẹ & thắp đèn xung quanh
             </div>
           </button>
@@ -933,61 +990,62 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
-              tabIndex={-1}
               aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+              aria-pressed={muted}
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 onToggleMute();
               }}
               className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-[#142430] hover:bg-[#1C3242] border border-[#284356] text-[#E6E2D8] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               {muted ? (
-                <VolumeX className="w-4 h-4 text-[#7F98A8]" />
+                <VolumeX className="w-4 h-4 text-[#A5BFCE]" aria-hidden="true" />
               ) : (
-                <Volume2 className="w-4 h-4 text-[#4CE39B]" />
+                <Volume2 className="w-4 h-4 text-[#4CE39B]" aria-hidden="true" />
               )}
               <span>{muted ? 'Im lặng' : 'Âm thanh'}</span>
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               disabled={phase === 'gameover'}
               aria-label="Tạm dừng trò chơi"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 handlePause();
               }}
               className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-[#142430] hover:bg-[#1C3242] disabled:opacity-45 border border-[#284356] text-[#E6E2D8] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Pause className="w-4 h-4" />
+              <Pause className="w-4 h-4" aria-hidden="true" />
               <span>Tạm dừng</span>
             </button>
 
             <button
               type="button"
-              tabIndex={-1}
               aria-label="Chơi lại từ đầu"
               onClick={(e) => {
-                e.currentTarget.blur();
+                if (e.detail > 0) e.currentTarget.blur();
                 startNewRun();
               }}
               className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-[#142430] hover:bg-[#1C3242] border border-[#284356] text-[#E6E2D8] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
               <span>Chơi lại</span>
             </button>
           </div>
         </section>
 
         {/* CENTER STAGE: MOONLIT BAMBOO COURTYARD CANVAS */}
-        <div className="relative flex-1 min-h-0 min-w-0 w-full flex flex-col items-center justify-center">
+        <div
+          className="relative flex-1 min-h-0 min-w-0 w-full flex flex-col items-center justify-center"
+          style={{ containerType: 'size' }}
+        >
           <div
             className="relative flex items-center justify-center rounded-xl overflow-hidden border border-[#2E5061]"
             style={{
               aspectRatio: `${WORLD_WIDTH} / ${WORLD_HEIGHT}`,
-              width: 'min(94vw, calc((100dvh - 138px) * 480 / 620), 580px)',
-              maxHeight: 'min(100%, 750px)',
+              width: `min(100cqw, calc(100cqh * ${WORLD_WIDTH} / ${WORLD_HEIGHT}), 580px)`,
+              maxHeight: '100%',
             }}
           >
             <canvas
@@ -1007,7 +1065,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerCancel}
-              className={`w-full h-full block touch-none ${
+              className={`w-full h-full block game-touch-surface ${
                 phase === 'playing' && modalMode === null ? 'cursor-crosshair' : 'cursor-default'
               }`}
             />
@@ -1017,7 +1075,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
               <div
                 role="status"
                 aria-live="polite"
-                className="absolute top-3 left-1/2 -translate-x-1/2 z-10 px-4 py-2 rounded-xl bg-[#16392E] border border-[#4CE39B]/70 text-[#ECFFF5] font-bold text-xs sm:text-sm whitespace-nowrap animate-lantern-pop pointer-events-none"
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-10 max-w-[92%] text-center px-4 py-2 rounded-xl bg-[#16392E] border border-[#4CE39B]/70 text-[#ECFFF5] font-bold text-xs sm:text-sm animate-lantern-pop pointer-events-none"
               >
                 {toastText}
               </div>
@@ -1025,7 +1083,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
 
             {/* Dramatic Last-Lantern Slow-Mo Indicator */}
             {hud.dramaticSlowMo && phase === 'playing' && (
-              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#2D210B]/90 border border-[#FFD166]/80 text-[#FFE499] text-xs font-extrabold whitespace-nowrap pointer-events-none">
+              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#2D210B]/95 border border-[#FFD166]/80 text-[#FFE499] text-xs font-extrabold whitespace-nowrap pointer-events-none">
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Đèn cuối cùng!</span>
               </div>
@@ -1041,7 +1099,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
           <div className="rounded-2xl bg-[#142430] border border-[#284356] p-4">
             <div className="flex items-center justify-between mb-2.5">
               <h2 className="font-display text-sm font-bold text-[#F6F1E5]">Hành trình 5 màn</h2>
-              <span className="text-xs font-semibold text-[#8EA8B8] tabular-nums">
+              <span className="text-xs font-semibold text-[#A5BFCE] tabular-nums">
                 {hud.stageIndex + 1}/{STAGES.length}
               </span>
             </div>
@@ -1057,7 +1115,7 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
                         ? 'bg-[#1D3546] text-[#FFF4D6] font-bold border border-[#3B627A]'
                         : isDone
                           ? 'text-[#6BF1B0] font-semibold'
-                          : 'text-[#6E8799] font-medium'
+                          : 'text-[#99B3C4] font-medium'
                     }`}
                   >
                     <span className="truncate">
@@ -1066,7 +1124,9 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
                     {isDone ? (
                       <Check className="w-3.5 h-3.5 shrink-0 text-[#4CE39B]" aria-hidden="true" />
                     ) : isActive ? (
-                      <span className="text-[11px] font-bold text-[#FFD166] shrink-0">Đang chơi</span>
+                      <span className="text-[11px] font-bold text-[#FFD166] shrink-0">
+                        Đang chơi
+                      </span>
                     ) : null}
                   </li>
                 );
@@ -1083,28 +1143,28 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
                 <OrbIcon kind="lotus" size={24} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-[#FFD166]">Đèn Hoa Sen · +60</div>
-                  <div className="text-[11px] text-[#8EA7B8]">Thắp hết để qua màn</div>
+                  <div className="text-[11px] text-[#A5BFCE]">Thắp hết để qua màn</div>
                 </div>
               </li>
               <li className="flex items-center gap-2.5">
                 <OrbIcon kind="bamboo" size={24} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-[#9BEFE0]">Chuông Tre · +15</div>
-                  <div className="text-[11px] text-[#8EA7B8]">Tăng chuỗi nhân điểm</div>
+                  <div className="text-[11px] text-[#A5BFCE]">Tăng chuỗi nhân điểm</div>
                 </div>
               </li>
               <li className="flex items-center gap-2.5">
                 <OrbIcon kind="bumper" size={24} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-[#6BF1B0]">Nấm Rêu · +25</div>
-                  <div className="text-[11px] text-[#8EA7B8]">Bật nảy mạnh ngược lên</div>
+                  <div className="text-[11px] text-[#A5BFCE]">Bật nảy mạnh ngược lên</div>
                 </div>
               </li>
               <li className="flex items-center gap-2.5">
                 <OrbIcon kind="boat" size={24} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-[#F6F1E5]">Thuyền Giấy · +1 Bi</div>
-                  <div className="text-[11px] text-[#8EA7B8]">Hứng bi rơi tặng thêm lượt</div>
+                  <div className="text-[11px] text-[#A5BFCE]">Hứng bi rơi tặng thêm lượt</div>
                 </div>
               </li>
             </ul>
@@ -1113,21 +1173,21 @@ export function LanternGame({ muted, onToggleMute, onExitToHub }: LanternGamePro
 
         {/* MOBILE BOTTOM ACTION STRIP */}
         <div className="flex lg:hidden items-center justify-between gap-2 w-full max-w-[490px] mx-auto px-3 py-1.5 rounded-xl bg-[#142430] border border-[#284356] shrink-0">
-          <div className="text-xs font-semibold text-[#A4BCCB] truncate">
-            Màn {hud.stageIndex + 1}/{STAGES.length} · {stageMeta.name}
+          <div className="text-xs font-semibold text-[#B4CBD9] truncate">
+            Màn {hud.stageIndex + 1}/{STAGES.length} · Bi: {hud.orbsLeft}
           </div>
           <button
             type="button"
-            tabIndex={-1}
             disabled={!canTriggerPulse}
+            aria-label="Kích hoạt Sóng Chuông"
             onClick={(e) => {
-              e.currentTarget.blur();
+              if (e.detail > 0) e.currentTarget.blur();
               handlePrimaryFireOrPulse();
             }}
-            className={`min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+            className={`min-h-[38px] px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
               canTriggerPulse
                 ? 'bg-[#F5AA33] text-[#111E27]'
-                : 'bg-[#1B3040] text-[#7D98A9] opacity-65'
+                : 'bg-[#1B3040] text-[#9BB4C4] opacity-70'
             }`}
           >
             <Radio className="w-3.5 h-3.5" aria-hidden="true" />

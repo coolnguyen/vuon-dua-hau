@@ -61,9 +61,21 @@ function parseHexRgb(hex: string): [number, number, number] | null {
   ];
 }
 
+const CONTRAST_TEXT_CACHE = new Map<string, '#0B1220' | '#FFFFFF' | '#000000'>();
+const READABLE_HEX_CACHE = new Map<string, string>();
+const MAX_COLOR_CACHE = 4096;
+
+function safeNonNegInt(n: number): number {
+  return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+
+function safeNonNeg(n: number): number {
+  return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, n) : 0;
+}
+
 function rgbToHex(r: number, g: number, b: number): string {
   const to2 = (v: number) =>
-    Math.max(0, Math.min(255, Math.round(v)))
+    Math.max(0, Math.min(255, Math.round(Number.isFinite(v) ? v : 0)))
       .toString(16)
       .padStart(2, '0')
       .toUpperCase();
@@ -71,7 +83,8 @@ function rgbToHex(r: number, g: number, b: number): string {
 }
 
 /**
- * Computes WCAG 2.1 relative luminance for a 3- or 6-digit hex color.
+ * Computes WCAG 2.1 relative luminance for a 3- or 6-digit hex color
+ * using the IEC 61966-2-1 / WCAG 2.1 normative sRGB threshold (0.04045).
  */
 export function getRelativeLuminance(hex: string): number {
   const rgb = parseHexRgb(hex);
@@ -79,7 +92,7 @@ export function getRelativeLuminance(hex: string): number {
 
   const toLinear = (channel255: number): number => {
     const s = channel255 / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   };
 
   return 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]);
@@ -101,33 +114,52 @@ export function getContrastRatio(hexA: string, hexB: string): number {
  * guaranteeing WCAG AA >= 4.5:1 across every accent palette in the 70-game catalog.
  */
 export function getContrastTextHex(bgHex: string): '#0B1220' | '#FFFFFF' | '#000000' {
-  const darkSlate = getContrastRatio(bgHex, '#0B1220');
-  const pureWhite = getContrastRatio(bgHex, '#FFFFFF');
+  const key = typeof bgHex === 'string' ? bgHex.trim().toUpperCase() : '';
+  const cached = CONTRAST_TEXT_CACHE.get(key);
+  if (cached) return cached;
+
+  const darkSlate = getContrastRatio(key, '#0B1220');
+  const pureWhite = getContrastRatio(key, '#FFFFFF');
+  let res: '#0B1220' | '#FFFFFF' | '#000000';
   if (darkSlate >= 4.5 || pureWhite >= 4.5) {
-    return darkSlate >= pureWhite ? '#0B1220' : '#FFFFFF';
+    res = darkSlate >= pureWhite ? '#0B1220' : '#FFFFFF';
+  } else {
+    const pureBlack = getContrastRatio(key, '#000000');
+    if (pureBlack >= pureWhite && pureBlack >= darkSlate) {
+      res = '#000000';
+    } else {
+      res = pureWhite >= darkSlate ? '#FFFFFF' : '#0B1220';
+    }
   }
-  const pureBlack = getContrastRatio(bgHex, '#000000');
-  if (pureBlack >= pureWhite && pureBlack >= darkSlate) {
-    return '#000000';
-  }
-  return pureWhite >= darkSlate ? '#FFFFFF' : '#0B1220';
+  if (CONTRAST_TEXT_CACHE.size >= MAX_COLOR_CACHE) CONTRAST_TEXT_CACHE.clear();
+  CONTRAST_TEXT_CACHE.set(key, res);
+  return res;
 }
 
 /**
  * Preserves a semantic foreground hue (accent, muted, medal, or rank grade) while
- * smoothly darkening or lightening it just enough to meet WCAG AA (>= 4.5:1) against bgHex.
+ * smoothly darkening or lightening it just enough to meet WCAG AA (>= minRatio) against bgHex.
  */
 export function ensureReadableTextHex(fgHex: string, bgHex: string, minRatio = 4.55): string {
-  if (getContrastRatio(fgHex, bgHex) >= minRatio) {
-    return fgHex;
-  }
-  const fgRgb = parseHexRgb(fgHex);
+  const targetRatio = Number.isFinite(minRatio) ? Math.max(1, Math.min(21, minRatio)) : 4.55;
+  const fgRgb = typeof fgHex === 'string' ? parseHexRgb(fgHex) : null;
+  const bgKey = typeof bgHex === 'string' ? bgHex.trim().toUpperCase() : '#000000';
   if (!fgRgb) {
-    return getContrastTextHex(bgHex);
+    return getContrastTextHex(bgKey);
+  }
+  const normalizedFg = rgbToHex(fgRgb[0], fgRgb[1], fgRgb[2]);
+  const cacheKey = `${normalizedFg}|${bgKey}|${targetRatio.toFixed(2)}`;
+  const cached = READABLE_HEX_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  if (getContrastRatio(normalizedFg, bgKey) >= targetRatio) {
+    if (READABLE_HEX_CACHE.size >= MAX_COLOR_CACHE) READABLE_HEX_CACHE.clear();
+    READABLE_HEX_CACHE.set(cacheKey, normalizedFg);
+    return normalizedFg;
   }
 
-  const ratioBlack = getContrastRatio('#000000', bgHex);
-  const ratioWhite = getContrastRatio('#FFFFFF', bgHex);
+  const ratioBlack = getContrastRatio('#000000', bgKey);
+  const ratioWhite = getContrastRatio('#FFFFFF', bgKey);
   const target: [number, number, number] =
     ratioBlack >= ratioWhite ? [0, 0, 0] : [255, 255, 255];
 
@@ -142,14 +174,23 @@ export function ensureReadableTextHex(fgHex: string, bgHex: string, minRatio = 4
       fgRgb[1] + (target[1] - fgRgb[1]) * mid,
       fgRgb[2] + (target[2] - fgRgb[2]) * mid,
     );
-    if (getContrastRatio(cand, bgHex) >= minRatio) {
+    if (getContrastRatio(cand, bgKey) >= targetRatio) {
       best = cand;
       hi = mid;
     } else {
       lo = mid;
     }
   }
+  if (READABLE_HEX_CACHE.size >= MAX_COLOR_CACHE) READABLE_HEX_CACHE.clear();
+  READABLE_HEX_CACHE.set(cacheKey, best);
   return best;
+}
+
+/**
+ * Adjusts a non-text UI color (icon, border, star, progress fill) to guarantee WCAG 1.4.11 (>= 3.05:1).
+ */
+export function ensureUiContrastHex(fgHex: string, bgHex: string, minRatio = 3.1): string {
+  return ensureReadableTextHex(fgHex, bgHex, minRatio);
 }
 
 /**
@@ -157,7 +198,7 @@ export function ensureReadableTextHex(fgHex: string, bgHex: string, minRatio = 4
  * Pure function so Fever escalation is deterministic and unit-tested.
  */
 export function computeFeverState(combo: number): FeverState {
-  const c = Math.max(0, Math.floor(combo));
+  const c = safeNonNegInt(combo);
   if (c >= 15) {
     return { tier: 3, label: 'HUYỀN THOẠI ×3', multiplier: 3, color: '#F472B6' };
   }
@@ -171,7 +212,7 @@ export function computeFeverState(combo: number): FeverState {
 }
 
 export function getMedalTier(score: number): MedalTier {
-  const s = Math.max(0, score);
+  const s = safeNonNeg(score);
   if (s >= 2800) return 'diamond';
   if (s >= 1400) return 'gold';
   if (s >= 600) return 'silver';
@@ -180,7 +221,7 @@ export function getMedalTier(score: number): MedalTier {
 }
 
 export function getNextMedalInfo(score: number): NextMedalInfo {
-  const s = Math.max(0, Math.floor(score));
+  const s = safeNonNegInt(score);
   const current = getMedalTier(s);
   const next = MEDAL_TIERS.find((m) => s < m.minScore) ?? null;
   if (!next) {
@@ -198,7 +239,7 @@ export function getNextMedalInfo(score: number): NextMedalInfo {
 }
 
 export function getRunGrade(score: number): RunGrade {
-  const s = Math.max(0, score);
+  const s = safeNonNeg(score);
   if (s >= 2400) return 'S+';
   if (s >= 1200) return 'S';
   if (s >= 550) return 'A';
@@ -211,8 +252,8 @@ export function getRunGrade(score: number): RunGrade {
  * and a high-leverage near-miss hook when the player is tantalizingly close to a milestone.
  */
 export function evaluateRunOutcome(score: number, prevBest: number): RunOutcome {
-  const s = Math.max(0, Math.floor(score));
-  const best = Math.max(0, Math.floor(prevBest));
+  const s = safeNonNegInt(score);
+  const best = safeNonNegInt(prevBest);
   const medal = getMedalTier(s);
   const grade = getRunGrade(s);
   const isNewBest = s > 0 && s > best;
@@ -230,7 +271,11 @@ export function evaluateRunOutcome(score: number, prevBest: number): RunOutcome 
     const nextInfo = getNextMedalInfo(s);
     if (nextInfo.next) {
       const span = Math.max(1, nextInfo.next.minScore - MEDAL_META_MAP[nextInfo.current].minScore);
-      if (nextInfo.remaining > 0 && (nextInfo.remaining <= Math.max(70, Math.round(span * 0.35)) || s >= 120)) {
+      const nearNextMedal =
+        nextInfo.remaining > 0 &&
+        (nextInfo.remaining <= Math.max(70, Math.round(span * 0.35)) ||
+          (nextInfo.current === 'none' && s >= 120));
+      if (nearNextMedal) {
         nearMissText = `Còn ${nextInfo.remaining.toLocaleString('vi-VN')} điểm nữa chạm Huy chương ${nextInfo.next.label}!`;
       }
     }

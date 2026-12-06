@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeAudioGain } from '../../core/audio';
 class LabyrinthSoundEngine {
   private muted = false;
   private lastWallMs = 0;
@@ -19,7 +19,8 @@ class LabyrinthSoundEngine {
     const ctx = this.ensure();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const vol = Math.min(0.14, 0.03 + speed / 1800);
+    const safeSpeed = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+    const vol = safeAudioGain(0.03 + safeSpeed / 1800, 0.002, 0.14);
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';

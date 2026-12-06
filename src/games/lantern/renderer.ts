@@ -9,6 +9,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from './constants';
+import { prefersReducedMotion } from '../../core/juice';
 import {
   type DewOrb,
   getRemainingLotusCount,
@@ -82,6 +83,7 @@ export class LanternRenderer {
   private elapsed = 0;
   private backCache: HTMLCanvasElement | null = null;
   private frameCache: HTMLCanvasElement | null = null;
+  private pegSpriteCache = new Map<string, { canvas: HTMLCanvasElement; halfSize: number }>();
 
   constructor() {
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
@@ -320,61 +322,69 @@ export class LanternRenderer {
   }
 
   updateEffects(dt: number): void {
-    this.elapsed += dt;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const safeDt = Math.min(dt, 0.05);
+    this.elapsed += safeDt;
+    const reduced = prefersReducedMotion();
+    const drag94 = Math.pow(0.94, safeDt * 60);
+    const drag97 = Math.pow(0.97, safeDt * 60);
+    const drag95 = Math.pow(0.95, safeDt * 60);
 
-    for (let i = 0; i < this.fireflies.length; i++) {
-      const f = this.fireflies[i];
-      f.x += (f.speedX + Math.sin(this.elapsed * 1.2 + f.phase) * 8) * dt;
-      f.y += f.speedY * dt;
-      if (f.y < ARENA_TOP + 16) {
-        f.y = POND_Y - 26;
-        f.x = ARENA_LEFT + 22 + Math.random() * (ARENA_RIGHT - ARENA_LEFT - 44);
+    if (!reduced) {
+      for (let i = 0; i < this.fireflies.length; i++) {
+        const f = this.fireflies[i];
+        f.x += (f.speedX + Math.sin(this.elapsed * 1.2 + f.phase) * 8) * safeDt;
+        f.y += f.speedY * safeDt;
+        if (f.y < ARENA_TOP + 16) {
+          f.y = POND_Y - 26;
+          f.x = ARENA_LEFT + 22 + Math.random() * (ARENA_RIGHT - ARENA_LEFT - 44);
+        }
+        if (f.x < ARENA_LEFT + 14) f.x = ARENA_RIGHT - 16;
+        if (f.x > ARENA_RIGHT - 14) f.x = ARENA_LEFT + 16;
       }
-      if (f.x < ARENA_LEFT + 14) f.x = ARENA_RIGHT - 16;
-      if (f.x > ARENA_RIGHT - 14) f.x = ARENA_LEFT + 16;
     }
 
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
-      p.life -= dt;
+      p.life -= safeDt;
       if (p.life <= 0) {
         p.active = false;
         continue;
       }
       if (p.kind === 'petal' || p.kind === 'leaf') {
-        p.vy += 120 * dt;
+        p.vy += 120 * safeDt;
         p.vy = Math.min(p.vy, 95);
-        p.vx = p.vx * 0.94 + Math.sin(this.elapsed * 7 + p.rot) * 14 * dt;
-        p.rot += p.vrot * dt;
+        p.vx = p.vx * drag94 + Math.sin(this.elapsed * 7 + p.rot) * 14 * safeDt;
+        p.rot += p.vrot * safeDt;
       } else if (p.kind === 'ripple_drop') {
-        p.vy += 380 * dt;
-        p.vx *= 0.97;
+        p.vy += 380 * safeDt;
+        p.vx *= drag97;
       } else {
-        p.vy += 110 * dt;
-        p.vx *= 0.95;
+        p.vy += 110 * safeDt;
+        p.vx *= drag95;
       }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.x += p.vx * safeDt;
+      p.y += p.vy * safeDt;
     }
 
     for (let i = 0; i < RING_POOL_SIZE; i++) {
       const r = this.rings[i];
       if (!r.active) continue;
-      r.life -= dt;
+      r.life -= safeDt;
       if (r.life <= 0) r.active = false;
     }
 
     for (let i = 0; i < POPUP_POOL_SIZE; i++) {
       const pop = this.popups[i];
       if (!pop.active) continue;
-      pop.life -= dt;
+      pop.life -= safeDt;
       if (pop.life <= 0) {
         pop.active = false;
         continue;
       }
       const prog = 1 - pop.life / pop.maxLife;
-      pop.y -= 44 * (1 - prog * 0.55) * dt;
+      pop.y -= 44 * (1 - prog * 0.55) * safeDt;
     }
   }
 
@@ -389,7 +399,7 @@ export class LanternRenderer {
     ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
     // Subtle trauma camera shake on lotus strikes, splits & pulses
-    if (world.shakeTrauma > 0.004) {
+    if (world.shakeTrauma > 0.004 && !prefersReducedMotion()) {
       const mag = world.shakeTrauma * world.shakeTrauma * 5.8;
       ctx.translate(Math.sin(this.elapsed * 68) * mag, Math.cos(this.elapsed * 54) * mag);
     }
@@ -690,52 +700,42 @@ export class LanternRenderer {
     ctx.restore();
   }
 
-  private drawPeg(ctx: CanvasRenderingContext2D, peg: Peg): void {
-    const s = Math.max(-0.26, Math.min(0.26, peg.squash));
-    const scaleAlong = Math.max(0.76, 1 - s);
-    const scalePerp = 1 / scaleAlong;
-    const r = peg.radius;
+  private getPegSprite(
+    kind: Peg['kind'],
+    lit: boolean,
+    r: number,
+  ): { canvas: HTMLCanvasElement; halfSize: number } | null {
+    if (typeof document === 'undefined') return null;
+    const key = `${kind}:${lit ? 1 : 0}:${Math.round(r * 2)}`;
+    const cached = this.pegSpriteCache.get(key);
+    if (cached) return cached;
 
-    ctx.save();
-    ctx.translate(peg.x, peg.y);
-    ctx.rotate(peg.squashAngle);
-    ctx.scale(scaleAlong, scalePerp);
-    ctx.rotate(-peg.squashAngle);
+    const scale = 2;
+    const halfSize = Math.ceil(r * 2.3 + 4);
+    const dim = halfSize * 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = dim * scale;
+    canvas.height = dim * scale;
+    const sctx = canvas.getContext('2d');
+    if (!sctx) return null;
 
-    if (peg.kind === 'lotus') {
-      // Golden Lotus Lantern (Primary target!)
-      const glowPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.4 + peg.id);
-      const haloR = r * (peg.lit ? 2.15 : 1.55);
-      const halo = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, haloR);
-      halo.addColorStop(
-        0,
-        peg.lit
-          ? 'rgba(255, 224, 128, 0.65)'
-          : `rgba(245, 170, 51, ${0.28 + glowPulse * 0.14})`,
-      );
-      halo.addColorStop(1, 'rgba(245, 170, 51, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(0, 0, haloR, 0, Math.PI * 2);
-      ctx.fill();
+    sctx.scale(scale, scale);
+    sctx.translate(halfSize, halfSize);
 
-      // Blooming lotus petals around the lantern body when lit!
-      const petalSpread = 0.55 + peg.bloomProgress * 0.48;
-      const petalCount = 6;
-      for (let i = 0; i < petalCount; i++) {
-        const pa = (Math.PI * 2 * i) / petalCount + this.elapsed * (peg.lit ? 0.45 : 0.12);
-        ctx.save();
-        ctx.rotate(pa);
-        ctx.fillStyle = peg.lit ? '#FFE184' : 'rgba(246, 176, 68, 0.72)';
-        ctx.beginPath();
-        ctx.ellipse(r * 0.62 * petalSpread, 0, r * 0.46, r * 0.24, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+    if (kind === 'lotus') {
+      if (lit) {
+        const haloR = r * 2.15;
+        const halo = sctx.createRadialGradient(0, 0, r * 0.25, 0, 0, haloR);
+        halo.addColorStop(0, 'rgba(255, 224, 128, 0.65)');
+        halo.addColorStop(1, 'rgba(245, 170, 51, 0)');
+        sctx.fillStyle = halo;
+        sctx.beginPath();
+        sctx.arc(0, 0, haloR, 0, Math.PI * 2);
+        sctx.fill();
       }
 
-      // Warm lantern core orb
-      const coreGrad = ctx.createRadialGradient(-r * 0.28, -r * 0.28, r * 0.1, 0, 0, r);
-      if (peg.lit) {
+      const coreGrad = sctx.createRadialGradient(-r * 0.28, -r * 0.28, r * 0.1, 0, 0, r);
+      if (lit) {
         coreGrad.addColorStop(0, '#FFFDF0');
         coreGrad.addColorStop(0.55, '#FFD166');
         coreGrad.addColorStop(1, '#E68A18');
@@ -744,74 +744,70 @@ export class LanternRenderer {
         coreGrad.addColorStop(0.55, '#F09D2B');
         coreGrad.addColorStop(1, '#A65412');
       }
-      ctx.fillStyle = coreGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
-      ctx.fill();
+      sctx.fillStyle = coreGrad;
+      sctx.beginPath();
+      sctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+      sctx.fill();
 
-      ctx.strokeStyle = peg.lit ? '#FFF7D6' : '#6E350A';
-      ctx.lineWidth = peg.lit ? 2.1 : 1.7;
-      ctx.stroke();
+      sctx.strokeStyle = lit ? '#FFF7D6' : '#6E350A';
+      sctx.lineWidth = lit ? 2.1 : 1.7;
+      sctx.stroke();
 
-      // Specular gleam
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-      ctx.beginPath();
-      ctx.ellipse(-r * 0.28, -r * 0.32, r * 0.24, r * 0.13, -0.5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (peg.kind === 'bumper') {
-      // Bouncy Moss Cushion Bumper (emerald spring pad)
-      const glow = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 1.65);
-      glow.addColorStop(0, peg.flashTimer > 0 ? 'rgba(130, 255, 198, 0.65)' : 'rgba(56, 201, 138, 0.24)');
+      sctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+      sctx.beginPath();
+      sctx.ellipse(-r * 0.28, -r * 0.32, r * 0.24, r * 0.13, -0.5, 0, Math.PI * 2);
+      sctx.fill();
+    } else if (kind === 'bumper') {
+      const glow = sctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 1.65);
+      glow.addColorStop(0, 'rgba(56, 201, 138, 0.24)');
       glow.addColorStop(1, 'rgba(56, 201, 138, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.65, 0, Math.PI * 2);
-      ctx.fill();
+      sctx.fillStyle = glow;
+      sctx.beginPath();
+      sctx.arc(0, 0, r * 1.65, 0, Math.PI * 2);
+      sctx.fill();
 
-      const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+      const grad = sctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
       grad.addColorStop(0, '#85F2BD');
       grad.addColorStop(0.55, '#2DB47A');
       grad.addColorStop(1, '#146244');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
+      sctx.fillStyle = grad;
+      sctx.beginPath();
+      sctx.arc(0, 0, r, 0, Math.PI * 2);
+      sctx.fill();
 
-      ctx.strokeStyle = '#D1FDE6';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
+      sctx.strokeStyle = '#D1FDE6';
+      sctx.lineWidth = 2.2;
+      sctx.stroke();
 
-      // Inner spring ring & dew speckles
-      ctx.strokeStyle = 'rgba(220, 255, 238, 0.55)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
-      ctx.stroke();
+      sctx.strokeStyle = 'rgba(220, 255, 238, 0.55)';
+      sctx.lineWidth = 1.4;
+      sctx.beginPath();
+      sctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
+      sctx.stroke();
 
-      ctx.fillStyle = 'rgba(244, 255, 248, 0.72)';
+      sctx.fillStyle = 'rgba(244, 255, 248, 0.72)';
       for (const [sx, sy] of [
         [-0.25, -0.22],
         [0.26, -0.14],
         [0, 0.28],
       ]) {
-        ctx.beginPath();
-        ctx.arc(sx * r, sy * r, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        sctx.beginPath();
+        sctx.arc(sx * r, sy * r, 2.2, 0, Math.PI * 2);
+        sctx.fill();
       }
     } else {
-      // Bamboo Wind-Chime Peg (serene jade -> bright moonlit teal when lit)
-      if (peg.lit) {
-        const halo = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 1.8);
+      if (lit) {
+        const halo = sctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 1.8);
         halo.addColorStop(0, 'rgba(148, 245, 228, 0.5)');
         halo.addColorStop(1, 'rgba(148, 245, 228, 0)');
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 1.8, 0, Math.PI * 2);
-        ctx.fill();
+        sctx.fillStyle = halo;
+        sctx.beginPath();
+        sctx.arc(0, 0, r * 1.8, 0, Math.PI * 2);
+        sctx.fill();
       }
 
-      const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
-      if (peg.lit) {
+      const grad = sctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+      if (lit) {
         grad.addColorStop(0, '#F0FFFD');
         grad.addColorStop(0.55, '#6DE0CE');
         grad.addColorStop(1, '#268E84');
@@ -820,21 +816,88 @@ export class LanternRenderer {
         grad.addColorStop(0.6, '#3C7E76');
         grad.addColorStop(1, '#1F4B4B');
       }
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
+      sctx.fillStyle = grad;
+      sctx.beginPath();
+      sctx.arc(0, 0, r, 0, Math.PI * 2);
+      sctx.fill();
 
-      ctx.strokeStyle = peg.lit ? '#E5FFFA' : '#163536';
-      ctx.lineWidth = peg.lit ? 1.9 : 1.5;
-      ctx.stroke();
+      sctx.strokeStyle = lit ? '#E5FFFA' : '#163536';
+      sctx.lineWidth = lit ? 1.9 : 1.5;
+      sctx.stroke();
 
-      // Inner bamboo cut-ring motif
-      ctx.strokeStyle = peg.lit ? 'rgba(255, 255, 255, 0.6)' : 'rgba(195, 238, 228, 0.3)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.54, 0, Math.PI * 2);
-      ctx.stroke();
+      sctx.strokeStyle = lit ? 'rgba(255, 255, 255, 0.6)' : 'rgba(195, 238, 228, 0.3)';
+      sctx.lineWidth = 1.2;
+      sctx.beginPath();
+      sctx.arc(0, 0, r * 0.54, 0, Math.PI * 2);
+      sctx.stroke();
+    }
+
+    const entry = { canvas, halfSize };
+    this.pegSpriteCache.set(key, entry);
+    return entry;
+  }
+
+  private drawPeg(ctx: CanvasRenderingContext2D, peg: Peg): void {
+    const s = Math.max(-0.26, Math.min(0.26, peg.squash));
+    const scaleAlong = Math.max(0.76, 1 - s);
+    const scalePerp = 1 / scaleAlong;
+    const r = peg.radius;
+    const sprite = this.getPegSprite(peg.kind, peg.lit, r);
+
+    ctx.save();
+    ctx.translate(peg.x, peg.y);
+    ctx.rotate(peg.squashAngle);
+    ctx.scale(scaleAlong, scalePerp);
+    ctx.rotate(-peg.squashAngle);
+
+    if (peg.kind === 'lotus') {
+      // Unlit lotus gentle ambient glow pulse (simple alpha circle; core & lit halo are pre-baked)
+      if (!peg.lit) {
+        const glowPulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.4 + peg.id);
+        ctx.fillStyle = `rgba(245, 170, 51, ${0.14 + glowPulse * 0.08})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.48, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Blooming lotus petals around the lantern body
+      const petalSpread = 0.55 + peg.bloomProgress * 0.48;
+      const petalCount = 6;
+      const baseAngle = this.elapsed * (peg.lit ? 0.45 : 0.12);
+      ctx.fillStyle = peg.lit ? '#FFE184' : 'rgba(246, 176, 68, 0.72)';
+      for (let i = 0; i < petalCount; i++) {
+        const pa = (Math.PI * 2 * i) / petalCount + baseAngle;
+        ctx.beginPath();
+        ctx.ellipse(
+          Math.cos(pa) * r * 0.62 * petalSpread,
+          Math.sin(pa) * r * 0.62 * petalSpread,
+          r * 0.46,
+          r * 0.24,
+          pa,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+
+      if (sprite) {
+        const size = sprite.halfSize * 2;
+        ctx.drawImage(sprite.canvas, -sprite.halfSize, -sprite.halfSize, size, size);
+      }
+    } else if (peg.kind === 'bumper') {
+      if (peg.flashTimer > 0) {
+        ctx.fillStyle = 'rgba(130, 255, 198, 0.34)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (sprite) {
+        const size = sprite.halfSize * 2;
+        ctx.drawImage(sprite.canvas, -sprite.halfSize, -sprite.halfSize, size, size);
+      }
+    } else if (sprite) {
+      const size = sprite.halfSize * 2;
+      ctx.drawImage(sprite.canvas, -sprite.halfSize, -sprite.halfSize, size, size);
     }
 
     // Crisp hit flash

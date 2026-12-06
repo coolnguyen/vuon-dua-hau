@@ -19,11 +19,13 @@ export function loadSlingshotRecord(): SlingshotRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveSlingshotRecord(next: SlingshotRecord): SlingshotRecord {
   const cur = loadSlingshotRecord();
   const merged: SlingshotRecord = {
-    bestScore: Math.max(cur.bestScore, Math.floor(next.bestScore)),
-    bestStage: Math.max(cur.bestStage, Math.floor(next.bestStage)),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(next.bestScore, 0)),
+    bestStage: Math.max(cur.bestStage, sanitizeNonNegInt(next.bestStage, 1)),
   };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(merged));

@@ -23,12 +23,17 @@ export function loadKoiRecord(): KoiRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveKoiRecord(update: Partial<KoiRecord>): KoiRecord {
   const cur = loadKoiRecord();
   const next: KoiRecord = {
-    bestScore: Math.max(cur.bestScore, update.bestScore ?? 0),
-    bestRound: Math.max(cur.bestRound, update.bestRound ?? cur.bestRound),
-    orbsPocketed: Math.max(cur.orbsPocketed, update.orbsPocketed ?? cur.orbsPocketed),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(update.bestScore, 0)),
+    bestRound: Math.max(cur.bestRound, sanitizeNonNegInt(update.bestRound, cur.bestRound)),
+    orbsPocketed: Math.max(
+      cur.orbsPocketed,
+      sanitizeNonNegInt(update.orbsPocketed, cur.orbsPocketed),
+    ),
   };
   mem = next;
   try {

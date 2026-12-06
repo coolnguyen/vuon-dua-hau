@@ -46,13 +46,18 @@ export function loadStoneRecord(): StoneRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveStoneRecord(update: Partial<StoneRecord>): StoneRecord {
   const current = loadStoneRecord();
   const next: StoneRecord = {
-    bestScore: Math.max(current.bestScore, update.bestScore ?? 0),
-    bestHeight: Math.max(current.bestHeight, update.bestHeight ?? 0),
-    bestStreak: Math.max(current.bestStreak, update.bestStreak ?? 0),
-    gamesPlayed: Math.max(current.gamesPlayed, update.gamesPlayed ?? current.gamesPlayed),
+    bestScore: Math.max(current.bestScore, sanitizeNonNegInt(update.bestScore, 0)),
+    bestHeight: Math.max(current.bestHeight, sanitizeNonNegInt(update.bestHeight, 0)),
+    bestStreak: Math.max(current.bestStreak, sanitizeNonNegInt(update.bestStreak, 0)),
+    gamesPlayed: Math.max(
+      current.gamesPlayed,
+      sanitizeNonNegInt(update.gamesPlayed, current.gamesPlayed),
+    ),
   };
   memoryRecord = next;
   try {

@@ -245,7 +245,7 @@ export const resonanceTowersGame: Pack30GameDef<ResonanceState> = {
         e.y = target[1];
         e.pathIdx += 1;
         if (e.pathIdx >= TD_PATH.length) {
-          s.lives -= e.kind === 'golem' ? 2 : 1;
+          s.lives = Math.max(0, s.lives - (e.kind === 'golem' ? 2 : 1));
           s.combo = 0;
           juice.addShake(10);
           juice.addFlash('#EF4444', 0.28);
@@ -254,6 +254,8 @@ export const resonanceTowersGame: Pack30GameDef<ResonanceState> = {
             s.lives = 0;
             s.over = true;
             s.overReason = 'Quái vật đã chọc thủng cổng thành ngọc!';
+            s.enemies = alive;
+            return;
           }
           continue;
         }
@@ -299,6 +301,7 @@ export const resonanceTowersGame: Pack30GameDef<ResonanceState> = {
     }
 
     // Exact point-to-segment resonance laser damage between paired towers (<145px), supercharged by tower levels!
+    const sparkProb = 1 - Math.exp(-16 * dt);
     for (let i = 0; i < s.towers.length; i++) {
       for (let j = i + 1; j < s.towers.length; j++) {
         const a = s.towers[i];
@@ -309,7 +312,7 @@ export const resonanceTowersGame: Pack30GameDef<ResonanceState> = {
           for (const e of s.enemies) {
             if (pointToSegmentDist(e.x, e.y, a.x, a.y, b.x, b.y) <= 22) {
               e.hp -= dps * dt;
-              if (s.rng() < dt * 16) {
+              if (s.rng() < sparkProb) {
                 juice.sparkBurst(e.x, e.y, avgLvl >= 2.5 ? '#FDE047' : '#6EE7B7', 2, 95, 0);
               }
             }
@@ -648,9 +651,10 @@ export const resonanceTowersGame: Pack30GameDef<ResonanceState> = {
 
     // Drifting ambient valley fireflies & Jade Storm skill bar
     for (let i = 0; i < 8; i++) {
-      const fx = ((i * 73 + s.elapsed * 14) % PACK_W);
-      const fy = ((i * 59 + Math.sin(s.elapsed * 2 + i) * 22) % PACK_H);
-      ctx.fillStyle = `rgba(167, 243, 208, ${0.25 + 0.3 * Math.sin(s.elapsed * 4 + i)})`;
+      const fx = (((i * 73 + s.elapsed * 14) % PACK_W) + PACK_W) % PACK_W;
+      const fy = (((i * 59 + Math.sin(s.elapsed * 2 + i) * 22) % PACK_H) + PACK_H) % PACK_H;
+      const alpha = Math.max(0.05, 0.28 + 0.25 * Math.sin(s.elapsed * 4 + i));
+      ctx.fillStyle = `rgba(167, 243, 208, ${alpha})`;
       ctx.beginPath();
       ctx.arc(fx, fy, 1.8, 0, Math.PI * 2);
       ctx.fill();
@@ -717,7 +721,7 @@ export const diceArenaGame: Pack30GameDef<DiceArenaState> = {
   borderHex: '#D8CEB8',
   accentHex: '#2563EB',
   textHex: '#1E293B',
-  mutedHex: '#64748B',
+  mutedHex: '#546273',
   mobilePad: 'lanes4',
   init: (rng) => ({
     score: 0,
@@ -801,6 +805,7 @@ export const diceArenaGame: Pack30GameDef<DiceArenaState> = {
           } else {
             audio.playTap(240);
           }
+          if (f.pips <= 0) break;
         }
       }
     }
@@ -808,6 +813,7 @@ export const diceArenaGame: Pack30GameDef<DiceArenaState> = {
     // Check fortress breaches & cleanup
     s.units = s.units.filter((u) => {
       if (u.pips <= 0) return false;
+      if (s.over) return true;
       if (u.friendly && u.x > PACK_W - 22) {
         s.score += u.pips * 20;
         juice.popup(PACK_W - 50, LANE_Y[u.lane], `ĐỘT KÍCH +${u.pips * 20}`, '#059669');
@@ -815,7 +821,7 @@ export const diceArenaGame: Pack30GameDef<DiceArenaState> = {
         return false;
       }
       if (!u.friendly && u.x < 34) {
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(11);
         juice.addFlash('#EF4444', 0.3);
@@ -1084,13 +1090,11 @@ export const islandCannonGame: Pack30GameDef<IslandState> = {
     s.recoil = Math.max(0, s.recoil - dt * 28);
     s.muzzleFlash = Math.max(0, s.muzzleFlash - dt * 8);
 
-    // Track pointer smoothly with swivel turret
+    // Track pointer smoothly with swivel turret (O(1) shortest-arc wrap + exponential smoothing)
     if (input.pointerX > 0 || input.pointerY > 0) {
       const targetAng = Math.atan2(input.pointerY - cy, input.pointerX - cx);
-      let diff = targetAng - s.barrelAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      s.barrelAngle += diff * Math.min(1, 14 * dt);
+      const diff = ((((targetAng - s.barrelAngle + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+      s.barrelAngle += diff * (1 - Math.exp(-14 * dt));
     }
 
     if (s.ammo < 3) {
@@ -1180,6 +1184,7 @@ export const islandCannonGame: Pack30GameDef<IslandState> = {
 
     // Move & evaluate pirate ships
     s.ships = s.ships.filter((ship) => {
+      if (s.over) return true;
       if (ship.hitFlash > 0) ship.hitFlash = Math.max(0, ship.hitFlash - dt);
       if (ship.hp <= 0) {
         s.sunk += 1;
@@ -1194,7 +1199,7 @@ export const islandCannonGame: Pack30GameDef<IslandState> = {
       ship.x += ship.vx * dt;
       ship.y += ship.vy * dt;
       if (Math.hypot(ship.x - cx, ship.y - cy) < 35) {
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(12);
         juice.addFlash('#EF4444', 0.3);
@@ -1551,6 +1556,8 @@ function pointInTriangle(
   bx: number, by: number,
   cx: number, cy: number,
 ): boolean {
+  const area2 = Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay));
+  if (!Number.isFinite(area2) || area2 < 200) return false;
   const s1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
   const s2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
   const s3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);

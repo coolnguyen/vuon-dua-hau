@@ -72,16 +72,25 @@ export interface AllHubRecords {
   pack30: Record<string, Pack30Record>;
 }
 
+export type HubCategoryFilter = 'all' | 'favorites' | 'physics' | Pack30Category;
+export type HubSortMode = 'default' | 'unmedaled' | 'bestScore' | 'difficulty';
+
+export interface HubViewState {
+  activeCategory: HubCategoryFilter;
+  sortMode: HubSortMode;
+  query: string;
+  scrollTop: number;
+}
+
 interface ArcadeHubProps {
   records: AllHubRecords;
   muted: boolean;
   onToggleMute: () => void;
   onSelectGame: (game: PlayableGameId, options?: { daily?: boolean }) => void;
   onBackupRestored?: (res: Extract<BackupImportResult, { ok: true }>) => void;
+  initialViewState?: HubViewState;
+  onViewStateChange?: (state: HubViewState) => void;
 }
-
-type HubCategoryFilter = 'all' | 'favorites' | 'physics' | Pack30Category;
-type HubSortMode = 'default' | 'unmedaled' | 'bestScore' | 'difficulty';
 
 const DIFFICULTY_RANK: Record<string, number> = {
   Dễ: 1,
@@ -120,14 +129,22 @@ export function ArcadeHub({
   onToggleMute,
   onSelectGame,
   onBackupRestored,
+  initialViewState,
+  onViewStateChange,
 }: ArcadeHubProps) {
-  const [activeCategory, setActiveCategory] = useState<HubCategoryFilter>('all');
-  const [sortMode, setSortMode] = useState<HubSortMode>('default');
-  const [query, setQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState<HubCategoryFilter>(
+    initialViewState?.activeCategory ?? 'all',
+  );
+  const [sortMode, setSortMode] = useState<HubSortMode>(
+    initialViewState?.sortMode ?? 'default',
+  );
+  const [query, setQuery] = useState(initialViewState?.query ?? '');
   const [favorites, setFavorites] = useState<string[]>(() => loadFavoriteGames());
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentGames());
   const [guideOpen, setGuideOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const scrollTopRef = useRef<number>(initialViewState?.scrollTop ?? 0);
 
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
 
@@ -136,6 +153,35 @@ export function ArcadeHub({
   };
 
   const handleCloseGuide = useCallback(() => setGuideOpen(false), []);
+
+  // Restore scroll position when returning to Hub
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (el && scrollTopRef.current > 0) {
+      el.scrollTop = scrollTopRef.current;
+    }
+  }, []);
+
+  // Keep parent view state in sync
+  useEffect(() => {
+    onViewStateChange?.({
+      activeCategory,
+      sortMode,
+      query,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [activeCategory, sortMode, query, onViewStateChange]);
+
+  const handleMainScroll = useCallback(() => {
+    if (!mainScrollRef.current) return;
+    scrollTopRef.current = mainScrollRef.current.scrollTop;
+    onViewStateChange?.({
+      activeCategory,
+      sortMode,
+      query,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [activeCategory, sortMode, query, onViewStateChange]);
 
   useEffect(() => {
     const keyMap: Record<string, OriginalPhysicsGameId> = {
@@ -151,7 +197,7 @@ export function ArcadeHub({
       Digit0: 'fireworks',
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || guideOpen) return;
+      if (e.repeat || guideOpen || e.ctrlKey || e.metaKey || e.altKey) return;
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -163,7 +209,9 @@ export function ArcadeHub({
       }
 
       if (e.code === 'Escape' && inInput) {
-        setQuery('');
+        if (targetEl === searchInputRef.current) {
+          setQuery('');
+        }
         targetEl?.blur();
         return;
       }
@@ -211,9 +259,9 @@ export function ArcadeHub({
         surfaceClass: 'bg-[#132330]',
         borderClass: 'border-[#2D4D62] hover:border-[#F5AA33]',
         titleClass: 'text-[#F6F1E5]',
-        mutedClass: 'text-[#9EB7C7]',
+        mutedClass: 'text-[#A6C0D0]',
         dividerClass: 'border-[#223B4D]',
-        trophyClass: 'text-[#E3AE52]',
+        trophyClass: 'text-[#F2BE5A]',
         buttonClass: 'bg-[#F5AA33] hover:bg-[#E59922] text-[#101D26]',
         artBorderClass: 'border-[#274659]',
       },
@@ -228,16 +276,16 @@ export function ArcadeHub({
         cta: 'Chơi Dưa Hấu',
         bestScore: records.suika.bestScore,
         secondaryStat: suikaTopFruit.name,
-        accentHex: '#2D7A4D',
+        accentHex: '#256D43',
         surfaceHex: '#FCF8F1',
         surfaceClass: 'bg-[#FCF8F1]',
-        borderClass: 'border-[#DEC49E] hover:border-[#2D7A4D]',
+        borderClass: 'border-[#CEB187] hover:border-[#256D43]',
         titleClass: 'text-[#2C1E14]',
-        mutedClass: 'text-[#6C5440]',
-        dividerClass: 'border-[#E6D5BC]',
-        trophyClass: 'text-[#8A500C]',
-        buttonClass: 'bg-[#2D7A4D] hover:bg-[#23613C] text-white',
-        artBorderClass: 'border-[#DFC7A4]',
+        mutedClass: 'text-[#5C4735]',
+        dividerClass: 'border-[#DFCBAF]',
+        trophyClass: 'text-[#824A0B]',
+        buttonClass: 'bg-[#256D43] hover:bg-[#1D5836] text-white',
+        artBorderClass: 'border-[#D4B890]',
       },
       {
         id: 'stones',
@@ -250,16 +298,16 @@ export function ArcadeHub({
         cta: 'Chơi Tháp Đá',
         bestScore: records.stones.bestScore,
         secondaryStat: records.stones.bestHeight > 0 ? `${records.stones.bestHeight} tầng` : 'Phím [3]',
-        accentHex: '#C94A38',
+        accentHex: '#B83D2C',
         surfaceHex: '#EEF3F0',
         surfaceClass: 'bg-[#EEF3F0]',
-        borderClass: 'border-[#BFD0CA] hover:border-[#C94A38]',
+        borderClass: 'border-[#ADC3BC] hover:border-[#B83D2C]',
         titleClass: 'text-[#1E2D33]',
-        mutedClass: 'text-[#52686F]',
-        dividerClass: 'border-[#CFDCD7]',
-        trophyClass: 'text-[#844B0D]',
+        mutedClass: 'text-[#43585F]',
+        dividerClass: 'border-[#C2D3CD]',
+        trophyClass: 'text-[#7F470B]',
         buttonClass: 'bg-[#B33B2A] hover:bg-[#993021] text-white',
-        artBorderClass: 'border-[#C1D2CC]',
+        artBorderClass: 'border-[#B2C6BF]',
       },
       {
         id: 'koi',
@@ -277,7 +325,7 @@ export function ArcadeHub({
         surfaceClass: 'bg-[#0F2F2E]',
         borderClass: 'border-[#25625D] hover:border-[#F25C3B]',
         titleClass: 'text-[#F0FAF7]',
-        mutedClass: 'text-[#90C4BC]',
+        mutedClass: 'text-[#9CD0C8]',
         dividerClass: 'border-[#1E4F4C]',
         trophyClass: 'text-[#F5B82E]',
         buttonClass: 'bg-[#F25C3B] hover:bg-[#E04F2E] text-[#140B08]',
@@ -294,16 +342,16 @@ export function ArcadeHub({
         cta: 'Chơi Cánh Diều',
         bestScore: records.kite.bestScore,
         secondaryStat: records.kite.bestDistance > 0 ? `${records.kite.bestDistance}m` : 'Phím [5]',
-        accentHex: '#E05A47',
+        accentHex: '#B83D2B',
         surfaceHex: '#F2F9FD',
         surfaceClass: 'bg-[#F2F9FD]',
-        borderClass: 'border-[#B2D3E6] hover:border-[#E05A47]',
+        borderClass: 'border-[#9CC3DC] hover:border-[#B83D2B]',
         titleClass: 'text-[#1C3242]',
-        mutedClass: 'text-[#4E6E82]',
-        dividerClass: 'border-[#D3E7F3]',
-        trophyClass: 'text-[#8A4D0B]',
+        mutedClass: 'text-[#3F5D70]',
+        dividerClass: 'border-[#C4DFEF]',
+        trophyClass: 'text-[#82470A]',
         buttonClass: 'bg-[#B83D2B] hover:bg-[#9E3222] text-white',
-        artBorderClass: 'border-[#B0D2E6]',
+        artBorderClass: 'border-[#A2C7DF]',
       },
       {
         id: 'slingshot',
@@ -316,16 +364,16 @@ export function ArcadeHub({
         cta: 'Chơi Súng Ná',
         bestScore: records.slingshot.bestScore,
         secondaryStat: `Màn ${Math.max(1, records.slingshot.bestStage)}`,
-        accentHex: '#C65B3E',
+        accentHex: '#AD462B',
         surfaceHex: '#FDF2E5',
         surfaceClass: 'bg-[#FDF2E5]',
-        borderClass: 'border-[#D8A780] hover:border-[#C65B3E]',
+        borderClass: 'border-[#CF9B71] hover:border-[#AD462B]',
         titleClass: 'text-[#351F14]',
-        mutedClass: 'text-[#734A34]',
-        dividerClass: 'border-[#EBD0B5]',
-        trophyClass: 'text-[#874E0C]',
+        mutedClass: 'text-[#623D2A]',
+        dividerClass: 'border-[#E2C2A1]',
+        trophyClass: 'text-[#80480B]',
         buttonClass: 'bg-[#AD462B] hover:bg-[#943A22] text-white',
-        artBorderClass: 'border-[#D8A780]',
+        artBorderClass: 'border-[#CF9B71]',
       },
       {
         id: 'bridge',
@@ -338,16 +386,16 @@ export function ArcadeHub({
         cta: 'Chơi Cầu Tre',
         bestScore: records.bridge.bestScore,
         secondaryStat: records.bridge.bestCombo > 0 ? `Combo ×${records.bridge.bestCombo}` : 'Phím [7]',
-        accentHex: '#5B7A37',
+        accentHex: '#4E6B2C',
         surfaceHex: '#FBF5E8',
         surfaceClass: 'bg-[#FBF5E8]',
-        borderClass: 'border-[#D4C09B] hover:border-[#5B7A37]',
+        borderClass: 'border-[#C6AE82] hover:border-[#4E6B2C]',
         titleClass: 'text-[#2E2A1E]',
-        mutedClass: 'text-[#6B6148]',
-        dividerClass: 'border-[#E6D6B7]',
-        trophyClass: 'text-[#87530B]',
-        buttonClass: 'bg-[#5B7A37] hover:bg-[#4B662B] text-white',
-        artBorderClass: 'border-[#D4C09B]',
+        mutedClass: 'text-[#5A513B]',
+        dividerClass: 'border-[#DFCCAA]',
+        trophyClass: 'text-[#7D4B0A]',
+        buttonClass: 'bg-[#4E6B2C] hover:bg-[#3F5723] text-white',
+        artBorderClass: 'border-[#C6AE82]',
       },
       {
         id: 'labyrinth',
@@ -365,7 +413,7 @@ export function ArcadeHub({
         surfaceClass: 'bg-[#3B281C]',
         borderClass: 'border-[#61442F] hover:border-[#EAB64D]',
         titleClass: 'text-[#FFF7EA]',
-        mutedClass: 'text-[#C7B096]',
+        mutedClass: 'text-[#D4BFA8]',
         dividerClass: 'border-[#543A28]',
         trophyClass: 'text-[#F0BE59]',
         buttonClass: 'bg-[#D99B30] hover:bg-[#C28722] text-[#24160D]',
@@ -387,7 +435,7 @@ export function ArcadeHub({
         surfaceClass: 'bg-[#1D2636]',
         borderClass: 'border-[#32415A] hover:border-[#F2C96B]',
         titleClass: 'text-[#FFF8E8]',
-        mutedClass: 'text-[#9AA8BE]',
+        mutedClass: 'text-[#A8B7CC]',
         dividerClass: 'border-[#2E3C54]',
         trophyClass: 'text-[#F2C96B]',
         buttonClass: 'bg-[#D9A13B] hover:bg-[#C28D2D] text-[#141A24]',
@@ -409,7 +457,7 @@ export function ArcadeHub({
         surfaceClass: 'bg-[#151E3F]',
         borderClass: 'border-[#2D3C75] hover:border-[#FFD166]',
         titleClass: 'text-[#FFFDF5]',
-        mutedClass: 'text-[#9BA9D6]',
+        mutedClass: 'text-[#A8B6E0]',
         dividerClass: 'border-[#263466]',
         trophyClass: 'text-[#FFD166]',
         buttonClass: 'bg-[#FFD166] hover:bg-[#F2C04E] text-[#0D1226]',
@@ -562,15 +610,21 @@ export function ArcadeHub({
     ...PACK30_CATEGORY_META,
   ];
 
+  const isFiltered = Boolean(normalizedQuery) || activeCategory !== 'all';
+
   return (
-    <main className="h-dvh w-screen overflow-y-auto overflow-x-hidden pavilion-bg flex flex-col px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">
+    <main
+      ref={mainScrollRef}
+      onScroll={handleMainScroll}
+      className="h-dvh w-full overflow-y-auto overflow-x-hidden pavilion-bg flex flex-col safe-px safe-pt safe-pb sm:px-6 sm:py-5 lg:px-8 lg:py-6"
+    >
       {/* Header */}
       <header className="w-full max-w-[1380px] mx-auto flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
           <h1 className="font-display text-xl sm:text-3xl font-extrabold text-[#F6F1E5] tracking-tight leading-tight">
             Khu Vườn Vật Lý · {totalGameCount} Trò Chơi Offline
           </h1>
-          <p className="text-xs sm:text-sm font-medium text-[#A4BCCB] mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
+          <p className="text-xs sm:text-sm font-medium text-[#A8C0D0] mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
             <span>
               Đã chơi <strong className="text-[#F6F1E5]">{progressSummary.playedCount}</strong>/
               {totalGameCount}
@@ -587,7 +641,7 @@ export function ArcadeHub({
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <label className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 text-[#8AA5B5] absolute left-3 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#9BB5C6] absolute left-3 pointer-events-none" aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="text"
@@ -595,16 +649,16 @@ export function ArcadeHub({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Tìm tên hoặc mã #01–#70..."
               aria-label="Tìm trò chơi"
-              className="min-h-[40px] w-[178px] sm:w-[232px] pl-8 pr-8 rounded-xl bg-[#13222E] border border-[#2B495E] text-[#F6F1E5] placeholder-[#7D99AB] text-xs font-medium focus:outline-none focus:border-[#F5AA33] focus-visible:ring-2 focus-visible:ring-[#F5AA33]/40"
+              className="min-h-[42px] w-[184px] sm:w-[238px] pl-8 pr-9 rounded-xl bg-[#13222E] border border-[#32546B] text-[#F6F1E5] placeholder-[#8DA8B9] text-xs font-medium focus:border-[#F5AA33]"
             />
             {query && (
               <button
                 type="button"
                 aria-label="Xóa tìm kiếm"
                 onClick={() => setQuery('')}
-                className="absolute right-2 p-1 text-[#8AA5B5] hover:text-[#F6F1E5] cursor-pointer"
+                className="touch-target absolute right-1 w-8 h-8 rounded-lg flex items-center justify-center text-[#A8C0D0] hover:text-[#F6F1E5] hover:bg-[#1E3547] cursor-pointer transition-colors"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
           </label>
@@ -613,9 +667,9 @@ export function ArcadeHub({
             type="button"
             onClick={handleLaunchRandom}
             data-testid="random-game-btn"
-            className="shrink-0 min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-[#F5AA33] hover:bg-[#E59922] text-[#0B1220] text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5AA33]"
+            className="shrink-0 min-h-[42px] px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-[#162B3A] hover:bg-[#1F3A4E] border border-[#3B5F78] text-[#F6F1E5] text-xs font-bold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
           >
-            <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+            <Shuffle className="w-3.5 h-3.5 text-[#F5AA33]" aria-hidden="true" />
             <span>Ngẫu nhiên</span>
           </button>
 
@@ -624,7 +678,7 @@ export function ArcadeHub({
             data-testid="open-guide-btn"
             aria-label="Mở hướng dẫn và sao lưu tiến trình"
             onClick={() => setGuideOpen(true)}
-            className="shrink-0 min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-[#152533] hover:bg-[#1D3345] border border-[#2B495E] text-[#EAE4D7] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5AA33]"
+            className="shrink-0 min-h-[42px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-[#152533] hover:bg-[#1D3345] border border-[#305166] text-[#F1ECE0] text-xs font-semibold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5 text-[#F5AA33]" aria-hidden="true" />
             <span className="hidden sm:inline">Hướng dẫn</span>
@@ -633,13 +687,14 @@ export function ArcadeHub({
           <button
             type="button"
             aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            aria-pressed={!muted}
             onClick={onToggleMute}
-            className="shrink-0 min-h-[40px] px-3 sm:px-3.5 inline-flex items-center gap-2 rounded-xl bg-[#152533] hover:bg-[#1D3345] border border-[#2B495E] text-[#EAE4D7] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5AA33]"
+            className="shrink-0 min-h-[42px] px-3 sm:px-3.5 inline-flex items-center gap-2 rounded-xl bg-[#152533] hover:bg-[#1D3345] border border-[#305166] text-[#F1ECE0] text-xs font-semibold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
           >
             {muted ? (
-              <VolumeX className="w-4 h-4 text-[#859EAD]" aria-hidden="true" />
+              <VolumeX className="w-4 h-4 text-[#95AEC0]" aria-hidden="true" />
             ) : (
-              <Volume2 className="w-4 h-4 text-[#4CE39B]" aria-hidden="true" />
+              <Volume2 className="w-4 h-4 text-[#5CE6A5]" aria-hidden="true" />
             )}
             <span className="hidden sm:inline">{muted ? 'Tắt tiếng' : 'Âm thanh'}</span>
           </button>
@@ -647,10 +702,10 @@ export function ArcadeHub({
       </header>
 
       {/* Category Filter Bar + Sort Control */}
-      <div className="w-full max-w-[1380px] mx-auto mt-3.5 pb-2.5 border-b border-[#22394A] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+      <div className="w-full max-w-[1380px] mx-auto mt-3.5 pb-2.5 border-b border-[#243E50] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
         <nav
           aria-label="Lọc theo thể loại"
-          className="flex flex-wrap items-center gap-1.5 min-w-0"
+          className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 min-w-0 no-scrollbar pb-0.5 sm:pb-0"
         >
           {filterTabs.map((tab) => {
             const active = activeCategory === tab.id;
@@ -659,16 +714,17 @@ export function ArcadeHub({
                 key={tab.id}
                 type="button"
                 data-filter-tab={tab.id}
+                aria-pressed={active}
                 onClick={() => setActiveCategory(tab.id)}
-                className={`min-h-[36px] px-3 rounded-lg border text-xs font-bold whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5AA33] ${
+                className={`min-h-[38px] px-3 rounded-lg border text-xs font-bold whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1 shrink-0 ${
                   active
-                    ? 'bg-[#F5AA33] border-[#F5AA33] text-[#0B1220]'
-                    : 'bg-[#132330] border-[#264154] text-[#C0D4E0] hover:border-[#496F88] hover:text-[#F6F1E5]'
+                    ? 'bg-[#F5AA33]/18 border-[#F5AA33] text-[#F9D37E] shadow-[inset_0_-2px_0_#F5AA33]'
+                    : 'bg-[#132330] border-[#2A475C] text-[#C6D9E6] hover:border-[#4D748E] hover:text-[#F6F1E5]'
                 }`}
               >
                 {tab.id === 'favorites' && (
                   <Star
-                    className={`w-3.5 h-3.5 ${active ? 'fill-current' : 'text-[#F5AA33]'}`}
+                    className={`w-3.5 h-3.5 ${active ? 'fill-current text-[#F5AA33]' : 'text-[#F5AA33]'}`}
                     aria-hidden="true"
                   />
                 )}
@@ -680,22 +736,53 @@ export function ArcadeHub({
           })}
         </nav>
 
-        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A4BCCB] shrink-0">
-          <ArrowUpDown className="w-3.5 h-3.5 text-[#8AA5B5]" aria-hidden="true" />
-          <span className="hidden sm:inline">Sắp xếp:</span>
-          <select
-            aria-label="Sắp xếp danh sách trò chơi"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as HubSortMode)}
-            className="min-h-[34px] px-2.5 rounded-lg bg-[#132330] border border-[#264154] text-[#EAE4D7] text-xs font-bold cursor-pointer focus:outline-none focus:border-[#F5AA33]"
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+          <span
+            aria-live="polite"
+            className="text-[11px] font-semibold text-[#A4BCCB] tabular-nums sm:hidden"
           >
-            <option value="default">Mặc định</option>
-            <option value="unmedaled">Chưa có huy chương</option>
-            <option value="bestScore">Kỷ lục cao</option>
-            <option value="difficulty">Độ khó giảm dần</option>
-          </select>
-        </label>
+            {isFiltered ? `Hiển thị ${totalVisible}/${totalGameCount}` : `${totalGameCount} trò chơi`}
+          </span>
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A8C0D0] shrink-0">
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#9BB5C6]" aria-hidden="true" />
+            <span className="hidden sm:inline">Sắp xếp:</span>
+            <select
+              aria-label="Sắp xếp danh sách trò chơi"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as HubSortMode)}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#132330] border border-[#2D4D62] text-[#F1ECE0] text-xs font-bold cursor-pointer focus:border-[#F5AA33]"
+            >
+              <option value="default">Mặc định</option>
+              <option value="unmedaled">Chưa có huy chương</option>
+              <option value="bestScore">Kỷ lục cao</option>
+              <option value="difficulty">Độ khó giảm dần</option>
+            </select>
+          </label>
+        </div>
       </div>
+
+      {/* Screen-reader & desktop live result summary when filtering */}
+      {isFiltered && (
+        <div
+          aria-live="polite"
+          className="w-full max-w-[1380px] mx-auto pt-2.5 flex items-center justify-between gap-2 text-xs text-[#A8C0D0] shrink-0"
+        >
+          <span>
+            Tìm thấy <strong className="text-[#F6F1E5] tabular-nums">{totalVisible}</strong> trò chơi
+            {normalizedQuery ? ` cho “${query}”` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setActiveCategory('all');
+            }}
+            className="text-xs font-bold text-[#F5C562] hover:underline cursor-pointer"
+          >
+            Xóa bộ lọc
+          </button>
+        </div>
+      )}
 
       {/* Compact Daily Spotlight Strip (only in unfiltered 'all' view) */}
       {!normalizedQuery && activeCategory === 'all' && (
@@ -707,10 +794,10 @@ export function ArcadeHub({
           {/* Physics Spotlight */}
           <div
             data-spotlight-card={spotlight.phys.id}
-            className="rounded-xl bg-[#12222F] border border-[#284559] px-3.5 py-2.5 flex items-center justify-between gap-3"
+            className="rounded-xl bg-[#12222F] border border-[#2D4D62] px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-[var(--shadow-card)]"
           >
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#7CCAF5] uppercase tracking-wider">
+              <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#7DD3FC] uppercase tracking-wider">
                 <Compass className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Tiêu điểm Vật lý · #{spotlight.phys.code}</span>
               </div>
@@ -726,7 +813,7 @@ export function ArcadeHub({
                 backgroundColor: spotlight.phys.accentHex,
                 color: getContrastTextHex(spotlight.phys.accentHex),
               }}
-              className="min-h-[36px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap transition-opacity hover:opacity-90"
+              className="min-h-[40px] px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap transition-[opacity,transform] hover:opacity-92 active:scale-[0.97]"
             >
               <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
               <span>Chơi ngay</span>
@@ -736,7 +823,7 @@ export function ArcadeHub({
           {/* Pack30 Daily Challenge Spotlight */}
           <div
             data-spotlight-card={spotlight.pack.id}
-            className="rounded-xl bg-[#12222F] border border-[#2F4D62] px-3.5 py-2.5 flex items-center justify-between gap-3"
+            className="rounded-xl bg-[#12222F] border border-[#315268] px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-[var(--shadow-card)]"
           >
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#F5C562] uppercase tracking-wider">
@@ -757,7 +844,7 @@ export function ArcadeHub({
                 backgroundColor: spotlight.pack.accentHex,
                 color: getContrastTextHex(spotlight.pack.accentHex),
               }}
-              className="min-h-[36px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap transition-opacity hover:opacity-90"
+              className="min-h-[40px] px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap transition-[opacity,transform] hover:opacity-92 active:scale-[0.97]"
             >
               <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Đấu Seed ngày</span>
@@ -770,9 +857,9 @@ export function ArcadeHub({
       {recentEntries.length > 0 && !normalizedQuery && activeCategory === 'all' && (
         <section
           aria-label="Chơi gần đây"
-          className="w-full max-w-[1380px] mx-auto pt-2.5 flex flex-wrap items-center gap-2 no-scrollbar shrink-0"
+          className="w-full max-w-[1380px] mx-auto pt-2.5 flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-2 no-scrollbar shrink-0"
         >
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#8FA8B8] uppercase tracking-wider shrink-0">
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9BB5C6] uppercase tracking-wider shrink-0">
             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
             Gần đây:
           </span>
@@ -781,7 +868,7 @@ export function ArcadeHub({
               key={item.id}
               type="button"
               onClick={() => onSelectGame(item.id)}
-              className="min-h-[32px] px-2.5 rounded-lg bg-[#132330] hover:bg-[#1A3143] border border-[#264154] text-[#EAE4D7] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+              className="min-h-[36px] px-3 rounded-lg bg-[#132330] hover:bg-[#1A3143] border border-[#2A475C] text-[#F1ECE0] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 transition-colors active:scale-[0.98]"
             >
               <span
                 className="w-2 h-2 rounded-full shrink-0"
@@ -806,7 +893,7 @@ export function ArcadeHub({
             <article
               key={card.id}
               data-game-card={card.id}
-              className={`flex flex-col justify-between rounded-2xl border transition-colors p-3.5 ${card.surfaceClass} ${card.borderClass}`}
+              className={`hub-game-card flex flex-col justify-between rounded-2xl border shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 p-3.5 ${card.surfaceClass} ${card.borderClass}`}
             >
               <div>
                 <div
@@ -819,12 +906,13 @@ export function ArcadeHub({
                     aria-pressed={isFav}
                     data-fav-toggle={card.id}
                     onClick={() => handleToggleFavorite(card.id)}
-                    className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-[#0B1620]/75 hover:bg-[#0B1620]/90 border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
+                    className="touch-target absolute top-1.5 right-1.5 w-9 h-9 rounded-lg bg-[#0B1620]/82 hover:bg-[#0B1620]/95 border border-white/20 flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <Star
-                      className={`w-3.5 h-3.5 ${
-                        isFav ? 'text-[#F5AA33] fill-[#F5AA33]' : 'text-[#D6E3EC]'
+                      className={`w-4 h-4 ${
+                        isFav ? 'text-[#F5AA33] fill-[#F5AA33]' : 'text-[#E1ECF4]'
                       }`}
+                      aria-hidden="true"
                     />
                   </button>
                 </div>
@@ -856,7 +944,12 @@ export function ArcadeHub({
                     {getMedalTier(card.bestScore) !== 'none' && (
                       <span
                         className="inline-flex items-center gap-0.5 ml-1 font-extrabold"
-                        style={{ color: ensureReadableTextHex(MEDAL_META_MAP[getMedalTier(card.bestScore)].color, card.surfaceHex) }}
+                        style={{
+                          color: ensureReadableTextHex(
+                            MEDAL_META_MAP[getMedalTier(card.bestScore)].color,
+                            card.surfaceHex,
+                          ),
+                        }}
                       >
                         · {MEDAL_META_MAP[getMedalTier(card.bestScore)].label}
                       </span>
@@ -872,7 +965,7 @@ export function ArcadeHub({
                   data-start={card.id === 'lantern' ? 'true' : undefined}
                   data-game-launch={card.id}
                   onClick={() => onSelectGame(card.id)}
-                  className={`w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold text-xs px-3 py-2 transition-colors cursor-pointer whitespace-nowrap ${card.buttonClass}`}
+                  className={`w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold text-xs px-3 py-2 transition-[background-color,transform] active:scale-[0.98] cursor-pointer whitespace-nowrap ${card.buttonClass}`}
                 >
                   <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   <span>{card.cta}</span>
@@ -900,7 +993,7 @@ export function ArcadeHub({
             <article
               key={g.id}
               data-game-card={g.id}
-              className="flex flex-col justify-between rounded-2xl border transition-colors p-3.5"
+              className="hub-game-card flex flex-col justify-between rounded-2xl border shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 p-3.5"
               style={{
                 backgroundColor: g.surfaceHex,
                 borderColor: g.borderHex,
@@ -925,12 +1018,13 @@ export function ArcadeHub({
                     aria-pressed={isFav}
                     data-fav-toggle={g.id}
                     onClick={() => handleToggleFavorite(g.id)}
-                    className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-[#0B1620]/75 hover:bg-[#0B1620]/90 border border-white/15 flex items-center justify-center cursor-pointer transition-colors"
+                    className="touch-target absolute top-1.5 right-1.5 w-9 h-9 rounded-lg bg-[#0B1620]/82 hover:bg-[#0B1620]/95 border border-white/20 flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <Star
-                      className={`w-3.5 h-3.5 ${
-                        isFav ? 'text-[#F5AA33] fill-[#F5AA33]' : 'text-[#D6E3EC]'
+                      className={`w-4 h-4 ${
+                        isFav ? 'text-[#F5AA33] fill-[#F5AA33]' : 'text-[#E1ECF4]'
                       }`}
+                      aria-hidden="true"
                     />
                   </button>
                 </div>
@@ -980,7 +1074,7 @@ export function ArcadeHub({
                   type="button"
                   data-game-launch={g.id}
                   onClick={() => onSelectGame(g.id)}
-                  className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold text-xs px-3 py-2 transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap"
+                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold text-xs px-3 py-2 transition-[opacity,transform] hover:opacity-92 active:scale-[0.98] cursor-pointer whitespace-nowrap"
                   style={{ backgroundColor: g.accentHex, color: ctaTextHex }}
                 >
                   <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
@@ -993,28 +1087,39 @@ export function ArcadeHub({
       </section>
 
       {totalVisible === 0 && (
-        <div className="w-full max-w-[1380px] mx-auto py-12 text-center space-y-2">
-          <p className="text-sm font-semibold text-[#A4BCCB]">
+        <div className="w-full max-w-[1380px] mx-auto py-12 text-center space-y-3">
+          <p className="text-sm font-semibold text-[#B4CAD8]">
             {activeCategory === 'favorites' && !normalizedQuery
               ? 'Bạn chưa đánh dấu trò chơi yêu thích nào. Nhấn biểu tượng ngôi sao trên thẻ trò chơi để lưu nhanh.'
-              : `Không tìm thấy trò chơi khớp với “${query}”.`}
+              : `Không tìm thấy trò chơi khớp với “${query}” trong mục đang chọn.`}
           </p>
-          {(query || activeCategory !== 'all') && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setActiveCategory('all');
-              }}
-              className="min-h-[36px] px-4 rounded-xl bg-[#162938] hover:bg-[#1E374B] border border-[#2D4D62] text-xs font-bold text-[#F6F1E5] cursor-pointer"
-            >
-              Xem tất cả {totalGameCount} trò chơi
-            </button>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {normalizedQuery && activeCategory !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setActiveCategory('all')}
+                className="min-h-[40px] px-4 rounded-xl bg-[#F5AA33] hover:bg-[#E59922] text-[#0B1220] text-xs font-extrabold cursor-pointer transition-colors"
+              >
+                Tìm “{query}” trong Tất cả ({totalGameCount})
+              </button>
+            )}
+            {(query || activeCategory !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setActiveCategory('all');
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-[#162938] hover:bg-[#1E374B] border border-[#32546B] text-xs font-bold text-[#F6F1E5] cursor-pointer transition-colors"
+              >
+                Xem tất cả {totalGameCount} trò chơi
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      <footer className="w-full max-w-[1380px] mx-auto text-[11px] sm:text-xs font-medium text-[#8FA8B8] text-center shrink-0 pt-2 pb-2">
+      <footer className="w-full max-w-[1380px] mx-auto text-[11px] sm:text-xs font-medium text-[#9BB5C6] text-center shrink-0 pt-2 pb-2">
         {totalGameCount} trò chơi chạy 100% offline · Nhấn Hướng dẫn [?] để tra cứu phím tắt & sao lưu tiến trình
       </footer>
 

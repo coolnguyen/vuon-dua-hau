@@ -62,7 +62,7 @@ export interface Pack30GameDef<S extends Pack30BaseState = Pack30BaseState> {
   textHex: string;
   mutedHex: string;
   /** Which mobile helper buttons to render below canvas on touch screens */
-  mobilePad: 'dpad' | 'lr-action' | 'lanes4' | 'tap-only' | 'action2';
+  mobilePad: 'dpad' | 'lr-action' | 'lanes4' | 'lanes5' | 'tap-only' | 'action2';
   actionLabel?: string;
   secondaryLabel?: string;
   init: (rng: RngFn) => S;

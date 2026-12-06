@@ -186,11 +186,21 @@ export const bambooArcheryGame: Pack30GameDef<BambooArcheryState> = {
     const keptTargets: ArcheryTarget[] = [];
     for (const t of s.targets) {
       if (hitTargetIds.has(t.id)) continue;
+      if (s.over) {
+        keptTargets.push(t);
+        continue;
+      }
       t.x += t.vx * dt;
       t.y += t.vy * dt;
-      if (t.y < 52 || t.y > PACK_H - 68) t.vy *= -1;
+      if (t.y < 52) {
+        t.y = 52;
+        if (t.vy < 0) t.vy = -t.vy;
+      } else if (t.y > PACK_H - 68) {
+        t.y = PACK_H - 68;
+        if (t.vy > 0) t.vy = -t.vy;
+      }
       if (t.x < 78) {
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(10);
         juice.addFlash('#DC2626', 0.25);
@@ -233,14 +243,16 @@ export const bambooArcheryGame: Pack30GameDef<BambooArcheryState> = {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Dotted ballistic aim preview
+    // Dotted ballistic aim preview matching exact arrow spawn point
     const bowX = 64;
     const bowY = PACK_H * 0.56;
+    const spawnX = bowX + Math.cos(s.aimAngle) * 26;
+    const spawnY = bowY + Math.sin(s.aimAngle) * 26;
     ctx.fillStyle = 'rgba(46, 125, 79, 0.36)';
     for (let step = 1; step <= 7; step++) {
       const t = step * 0.065;
-      const px = bowX + Math.cos(s.aimAngle) * 560 * t;
-      const py = bowY + Math.sin(s.aimAngle) * 560 * t + 0.5 * 320 * t * t;
+      const px = spawnX + Math.cos(s.aimAngle) * 560 * t;
+      const py = spawnY + Math.sin(s.aimAngle) * 560 * t + 0.5 * 320 * t * t;
       ctx.beginPath();
       ctx.arc(px, py, 3.2 - step * 0.25, 0, Math.PI * 2);
       ctx.fill();
@@ -381,19 +393,19 @@ export function countPrismMatches(grid: number[][]): Array<[number, number]> {
 }
 
 function createPrismGrid(rng: () => number): number[][] {
-  const g: number[][] = [];
+  const g: number[][] = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  // Constructively forbid any color that completes a horizontal or vertical run of 3.
+  // With 4 colors and at most 2 forbidden values per cell, >= 2 choices always remain (proven match-free in O(16)).
   for (let r = 0; r < 4; r++) {
-    const row: number[] = [];
     for (let c = 0; c < 4; c++) {
-      row.push(Math.floor(rng() * 4));
+      const forbidH = c >= 2 && g[r][c - 1] === g[r][c - 2] ? g[r][c - 1] : -1;
+      const forbidV = r >= 2 && g[r - 1][c] === g[r - 2][c] ? g[r - 1][c] : -1;
+      const allowed: number[] = [];
+      for (let v = 0; v < 4; v++) {
+        if (v !== forbidH && v !== forbidV) allowed.push(v);
+      }
+      g[r][c] = allowed[Math.floor(rng() * allowed.length) % allowed.length];
     }
-    g.push(row);
-  }
-  // Ensure clean start without pre-existing match
-  for (let pass = 0; pass < 4; pass++) {
-    const m = countPrismMatches(g);
-    if (m.length === 0) break;
-    for (const [r, c] of m) g[r][c] = (g[r][c] + 1) % 4;
   }
   return g;
 }
@@ -630,7 +642,7 @@ export const skyConvoyGame: Pack30GameDef<SkyConvoyState> = {
       s.lane = input.pointerY < 175 ? 0 : input.pointerY < 275 ? 1 : 2;
     }
 
-    s.visualY += (SKY_LANES[s.lane] - s.visualY) * Math.min(1, dt * 14);
+    s.visualY += (SKY_LANES[s.lane] - s.visualY) * (1 - Math.exp(-14 * dt));
 
     if ((input.justPressed.has('Space') || input.justClicked) && s.fireCd <= 0) {
       s.fireCd = 0.24;
@@ -685,6 +697,10 @@ export const skyConvoyGame: Pack30GameDef<SkyConvoyState> = {
     const kept: SkyThreat[] = [];
     for (const th of s.threats) {
       if (th.hp <= 0) continue;
+      if (s.over) {
+        kept.push(th);
+        continue;
+      }
       th.x += th.vx * dt;
       if (th.lane === s.lane && Math.abs(th.x - 98) < 34) {
         if (th.kind === 'crate') {
@@ -695,7 +711,7 @@ export const skyConvoyGame: Pack30GameDef<SkyConvoyState> = {
           juice.popup(th.x, SKY_LANES[th.lane] - 18, `RƯƠNG +${pts}`, '#B45309');
           audio.playScore(s.combo);
         } else {
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           juice.addShake(11);
           juice.addFlash('#EF4444', 0.28);
@@ -1111,7 +1127,7 @@ export const amberMinerGame: Pack30GameDef<AmberMinerState> = {
     const dir = (input.keys.has('ArrowRight') || input.keys.has('KeyD') ? 1 : 0) -
       (input.keys.has('ArrowLeft') || input.keys.has('KeyA') ? 1 : 0);
     if (dir !== 0) s.dx += dir * 285 * dt;
-    else if (input.pointerDown) s.dx += (input.pointerX - s.dx) * Math.min(1, 14 * dt);
+    else if (input.pointerDown) s.dx += (input.pointerX - s.dx) * (1 - Math.exp(-14 * dt));
     s.dx = clamp(s.dx, 46, PACK_W - 46);
     s.vx = (s.dx - prevX) / Math.max(0.001, dt);
 
@@ -1131,6 +1147,7 @@ export const amberMinerGame: Pack30GameDef<AmberMinerState> = {
 
     const drillY = 128;
     s.nodes = s.nodes.filter((n) => {
+      if (s.over) return true;
       n.y -= drillSpeed * dt;
       if (Math.hypot(n.x - s.dx, n.y - drillY) < n.r + 16) {
         if (n.kind === 'amber') {
@@ -1147,7 +1164,7 @@ export const amberMinerGame: Pack30GameDef<AmberMinerState> = {
           juice.popup(n.x, n.y - 12, '+36% OXY', '#7DD3FC');
           audio.playParry();
         } else if (s.invuln <= 0) {
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           s.invuln = 1.0;
           juice.addShake(11);
@@ -1214,7 +1231,7 @@ export const amberMinerGame: Pack30GameDef<AmberMinerState> = {
     // Steampunk subterranean drill pod
     const drillY = 128;
     const tilt = clamp(-s.vx * 0.0008, -0.35, 0.35);
-    const blink = s.invuln > 0 && Math.floor(s.elapsed * 16) % 2 === 0;
+    const blink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     ctx.save();
     ctx.translate(s.dx, drillY);
     ctx.rotate(tilt);

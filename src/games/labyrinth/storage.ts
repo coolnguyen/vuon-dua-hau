@@ -19,11 +19,13 @@ export function loadLabyrinthRecord(): LabyrinthRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveLabyrinthRecord(next: LabyrinthRecord): LabyrinthRecord {
   const cur = loadLabyrinthRecord();
   const merged: LabyrinthRecord = {
-    bestScore: Math.max(cur.bestScore, Math.floor(next.bestScore)),
-    bestStage: Math.max(cur.bestStage, Math.floor(next.bestStage)),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(next.bestScore, 0)),
+    bestStage: Math.max(cur.bestStage, sanitizeNonNegInt(next.bestStage, 1)),
   };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(merged));

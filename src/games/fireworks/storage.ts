@@ -21,12 +21,14 @@ export function loadFireworksRecord(): FireworksRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveFireworksRecord(next: FireworksRecord): FireworksRecord {
   const cur = loadFireworksRecord();
   const merged: FireworksRecord = {
-    bestScore: Math.max(cur.bestScore, Math.floor(next.bestScore)),
-    bestChain: Math.max(cur.bestChain, Math.floor(next.bestChain)),
-    bestWave: Math.max(cur.bestWave, Math.floor(next.bestWave)),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(next.bestScore, 0)),
+    bestChain: Math.max(cur.bestChain, sanitizeNonNegInt(next.bestChain, 0)),
+    bestWave: Math.max(cur.bestWave, sanitizeNonNegInt(next.bestWave, 1)),
   };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(merged));

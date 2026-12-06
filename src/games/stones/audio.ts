@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeScaleIndex } from '../../core/audio';
 // Pentatonic singing-bowl & zen stone percussion synth for Tháp Đá Cân Bằng
 
 const BOWL_FREQS = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
@@ -53,7 +53,7 @@ class StoneSoundEngine {
 
     if (isPerfect) {
       // Resonant Tibetan singing bowl harmonic ascending with streak
-      const idx = Math.min(BOWL_FREQS.length - 1, Math.max(0, streak - 1));
+      const idx = safeScaleIndex(streak - 1, BOWL_FREQS.length);
       const baseHz = BOWL_FREQS[idx];
 
       const bowl = ctx.createOscillator();

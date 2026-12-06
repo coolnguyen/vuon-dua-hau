@@ -96,8 +96,9 @@ export const lotusPondDashGame: Pack30GameDef<LotusPondState> = {
     const cur = s.pads.find((p) => p.id === s.currentPadId);
     if (cur) {
       cur.sink += dt * (0.34 + Math.min(0.42, s.elapsed * 0.008));
-      s.fx += (cur.x - s.fx) * Math.min(1, dt * 15);
-      s.fy += (cur.y - s.fy) * Math.min(1, dt * 15);
+      const frogLerp = 1 - Math.exp(-15 * dt);
+      s.fx += (cur.x - s.fx) * frogLerp;
+      s.fy += (cur.y - s.fy) * frogLerp;
       if (cur.sink >= 1) {
         s.lives -= 1;
         s.combo = 0;
@@ -557,6 +558,7 @@ export const sandBastionGame: Pack30GameDef<SandBastionState> = {
     }
 
     s.waves = s.waves.filter((w) => {
+      if (s.over) return true;
       w.y += w.vy * dt;
       if (w.y >= 306) {
         const wx = WALL_X[w.lane];
@@ -571,7 +573,7 @@ export const sandBastionGame: Pack30GameDef<SandBastionState> = {
           audio.playScore(s.combo);
         } else {
           s.walls[w.lane] = 0;
-          s.lives -= 1;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           juice.addShake(11);
           juice.addFlash('#0284C7', 0.28);

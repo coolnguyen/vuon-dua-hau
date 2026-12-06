@@ -8,6 +8,7 @@ export class GearsRenderer {
   }
 
   render(ctx: CanvasRenderingContext2D, world: GearsWorld): void {
+    ctx.save();
     // Dark antique horology clockplate
     const bg = ctx.createRadialGradient(CLOCK_WIDTH / 2, CLOCK_HEIGHT / 2, 40, CLOCK_WIDTH / 2, CLOCK_HEIGHT / 2, 340);
     bg.addColorStop(0, '#1D2736');
@@ -154,5 +155,6 @@ export class GearsRenderer {
     ctx.beginPath();
     ctx.arc(CLOCK_WIDTH / 2, 16, 4, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
 }

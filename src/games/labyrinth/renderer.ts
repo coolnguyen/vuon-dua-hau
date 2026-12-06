@@ -8,6 +8,7 @@ export class LabyrinthRenderer {
   }
 
   render(ctx: CanvasRenderingContext2D, world: LabyrinthWorld): void {
+    ctx.save();
     // Rich walnut outer frame
     ctx.fillStyle = '#4A2F1F';
     ctx.fillRect(0, 0, BOARD_SIZE, BOARD_SIZE);
@@ -25,15 +26,15 @@ export class LabyrinthRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(BORDER, BORDER, BOARD_SIZE - BORDER * 2, BOARD_SIZE - BORDER * 2);
 
-    // Soft wood-grain horizontal lines
+    // Soft wood-grain horizontal lines (batched in a single path)
     ctx.strokeStyle = 'rgba(110, 68, 32, 0.09)';
     ctx.lineWidth = 1.2;
+    ctx.beginPath();
     for (let y = BORDER + 16; y < BOARD_SIZE - BORDER; y += 22) {
-      ctx.beginPath();
       ctx.moveTo(BORDER, y);
       ctx.lineTo(BOARD_SIZE - BORDER, y);
-      ctx.stroke();
     }
+    ctx.stroke();
 
     // Inner bevel outline
     ctx.strokeStyle = '#734B2D';
@@ -150,5 +151,22 @@ export class LabyrinthRenderer {
     ctx.beginPath();
     ctx.arc(cx + world.tiltX * 36, cy, 4.5, 0, Math.PI * 2);
     ctx.fill();
+
+    // 28s stage countdown bar embedded in bottom walnut bezel
+    const remainRatio = Math.max(0, Math.min(1, (28 - world.stageElapsed) / 28));
+    const barW = BOARD_SIZE - BORDER * 2 - 40;
+    const barX = (BOARD_SIZE - barW) / 2;
+    const barY = BOARD_SIZE - BORDER / 2 - 3;
+    ctx.fillStyle = '#2B1B11';
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, 6, 3);
+    ctx.fill();
+    if (remainRatio > 0) {
+      ctx.fillStyle = remainRatio < 0.25 ? '#F05A47' : '#EAB64D';
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, Math.max(4, barW * remainRatio), 6, 3);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 }

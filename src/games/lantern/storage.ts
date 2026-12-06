@@ -39,14 +39,22 @@ export function loadRecord(): LanternRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveRecord(update: Partial<LanternRecord>): LanternRecord {
   const current = loadRecord();
   const next: LanternRecord = {
-    bestScore: Math.max(current.bestScore, update.bestScore ?? 0),
-    bestStage: Math.max(current.bestStage, update.bestStage ?? 1),
-    totalLanternsLit: Math.max(current.totalLanternsLit, update.totalLanternsLit ?? current.totalLanternsLit),
-    bestShotCombo: Math.max(current.bestShotCombo, update.bestShotCombo ?? 0),
-    gamesPlayed: Math.max(current.gamesPlayed, update.gamesPlayed ?? current.gamesPlayed),
+    bestScore: Math.max(current.bestScore, sanitizeNonNegInt(update.bestScore, 0)),
+    bestStage: Math.max(current.bestStage, sanitizeNonNegInt(update.bestStage, 1)),
+    totalLanternsLit: Math.max(
+      current.totalLanternsLit,
+      sanitizeNonNegInt(update.totalLanternsLit, current.totalLanternsLit),
+    ),
+    bestShotCombo: Math.max(current.bestShotCombo, sanitizeNonNegInt(update.bestShotCombo, 0)),
+    gamesPlayed: Math.max(
+      current.gamesPlayed,
+      sanitizeNonNegInt(update.gamesPlayed, current.gamesPlayed),
+    ),
   };
   memoryRecord = next;
   try {

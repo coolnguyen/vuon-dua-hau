@@ -1,3 +1,4 @@
+import { memo, useId } from 'react';
 import { FruitIcon } from '../games/suika/FruitIcon';
 
 export type HubArtId =
@@ -12,17 +13,20 @@ export type HubArtId =
   | 'gears'
   | 'fireworks';
 
-export function GamePreviewArt({ id }: { id: HubArtId }) {
+export const GamePreviewArt = memo(function GamePreviewArt({ id }: { id: HubArtId }) {
+  const uid = useId();
+  const gradId = `art-${id}-${uid}`;
+
   if (id === 'lantern') {
     return (
       <svg viewBox="0 0 320 150" className="w-full h-full block" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
-          <linearGradient id="art-lantern" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#0A151E" />
             <stop offset="100%" stopColor="#142C3D" />
           </linearGradient>
         </defs>
-        <rect width="320" height="150" fill="url(#art-lantern)" />
+        <rect width="320" height="150" fill={`url(#${gradId})`} />
         <g opacity="0.35" fill="#1D4A5A">
           <rect x="18" y="0" width="7" height="150" />
           <rect x="34" y="0" width="5" height="150" />
@@ -107,12 +111,12 @@ export function GamePreviewArt({ id }: { id: HubArtId }) {
     return (
       <svg viewBox="0 0 320 150" className="w-full h-full block" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
-          <linearGradient id="art-kite" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#6BB8E8" />
             <stop offset="100%" stopColor="#D6EEF9" />
           </linearGradient>
         </defs>
-        <rect width="320" height="150" fill="url(#art-kite)" />
+        <rect width="320" height="150" fill={`url(#${gradId})`} />
         <rect x="208" y="34" width="38" height="100" fill="rgba(255,255,255,0.28)" />
         <path d="M0 126 Q80 112 165 124 T320 116 L320 150 L0 150 Z" fill="#6AA85E" />
         <path d="M40 94 Q68 82 96 76" fill="none" stroke="#E05A47" strokeWidth="2.5" strokeDasharray="5 3" />
@@ -132,12 +136,12 @@ export function GamePreviewArt({ id }: { id: HubArtId }) {
     return (
       <svg viewBox="0 0 320 150" className="w-full h-full block" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
-          <linearGradient id="art-sling" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#E99B6B" />
             <stop offset="100%" stopColor="#FCE7C8" />
           </linearGradient>
         </defs>
-        <rect width="320" height="150" fill="url(#art-sling)" />
+        <rect width="320" height="150" fill={`url(#${gradId})`} />
         <rect x="0" y="128" width="320" height="22" fill="#B9623D" />
         <path d="M58 128 L58 96 L50 78 M58 96 L66 78" fill="none" stroke="#5E3622" strokeWidth="5" strokeLinecap="round" />
         <path d="M62 82 Q140 24 218 76" fill="none" stroke="#6E3B23" strokeWidth="2" strokeDasharray="4 5" />
@@ -209,12 +213,12 @@ export function GamePreviewArt({ id }: { id: HubArtId }) {
   return (
     <svg viewBox="0 0 320 150" className="w-full h-full block" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
-        <linearGradient id="art-fw" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#080D22" />
           <stop offset="100%" stopColor="#1B2552" />
         </linearGradient>
       </defs>
-      <rect width="320" height="150" fill="url(#art-fw)" />
+      <rect width="320" height="150" fill={`url(#${gradId})`} />
       <circle cx="274" cy="30" r="14" fill="#FFF3C4" />
       <circle cx="106" cy="60" r="32" fill="rgba(255,209,102,0.16)" stroke="#FFD166" strokeWidth="1.8" />
       <circle cx="172" cy="76" r="24" fill="rgba(255,107,107,0.18)" stroke="#FF6B6B" strokeWidth="1.8" />
@@ -226,4 +230,4 @@ export function GamePreviewArt({ id }: { id: HubArtId }) {
       <rect x="0" y="132" width="320" height="18" fill="#0B1028" />
     </svg>
   );
-}
+});

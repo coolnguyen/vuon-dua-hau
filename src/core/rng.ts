@@ -32,5 +32,5 @@ export function createGameRng(gameId: string, isDaily: boolean): RngFn {
   if (isDaily) {
     return createSeededRng(hashString(`${gameId}:${getDailyDateKey()}`));
   }
-  return createSeededRng((Math.random() * 0xffffffff) >>> 0);
+  return createSeededRng((Math.random() * 0x100000000) >>> 0);
 }

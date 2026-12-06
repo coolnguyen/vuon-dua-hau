@@ -157,12 +157,14 @@ export const kiteDuelGame: Pack30GameDef<KiteState> = {
     if ((input.justPressed.has('Space') || input.justClicked) && s.dashCooldown <= 0) {
       s.dashTimer = 0.28;
       s.dashCooldown = 0.72;
-      let dx = ax !== 0 || ay !== 0 ? ax : input.pointerX - s.px;
-      let dy = ax !== 0 || ay !== 0 ? ay : input.pointerY - s.py;
+      const hasKey = ax !== 0 || ay !== 0;
+      let dx = hasKey ? ax : input.pointerX - s.px;
+      let dy = hasKey ? ay : input.pointerY - s.py;
       const d = Math.hypot(dx, dy);
-      if (d < 4) {
-        dx = 1;
-        dy = -0.15;
+      if (!hasKey && d < 4) {
+        const defLen = Math.hypot(1, -0.15);
+        dx = 1 / defLen;
+        dy = -0.15 / defLen;
       } else {
         dx /= d;
         dy /= d;
@@ -181,17 +183,30 @@ export const kiteDuelGame: Pack30GameDef<KiteState> = {
     // Subtle wind drift
     s.px += (s.vx + Math.sin(s.windPhase) * 14) * dt;
     s.py += (s.vy + Math.cos(s.windPhase * 0.8) * 10) * dt;
-    s.px = Math.max(36, Math.min(PACK_W - 36, s.px));
-    s.py = Math.max(46, Math.min(PACK_H - 64, s.py));
+    if (s.px < 36) {
+      s.px = 36;
+      if (s.vx < 0) s.vx = 0;
+    } else if (s.px > PACK_W - 36) {
+      s.px = PACK_W - 36;
+      if (s.vx > 0) s.vx = 0;
+    }
+    if (s.py < 46) {
+      s.py = 46;
+      if (s.vy < 0) s.vy = 0;
+    } else if (s.py > PACK_H - 64) {
+      s.py = PACK_H - 64;
+      if (s.vy > 0) s.vy = 0;
+    }
 
     // Update silk tail
     s.tail[0].x = s.px;
     s.tail[0].y = s.py + 12;
+    const tailLerp = 1 - Math.exp(-16 * dt);
     for (let i = 1; i < s.tail.length; i++) {
       const prev = s.tail[i - 1];
       const cur = s.tail[i];
-      cur.x += (prev.x - 10 - cur.x) * Math.min(1, dt * 16);
-      cur.y += (prev.y + 5 + Math.sin(s.windPhase * 2 + i) * 3 - cur.y) * Math.min(1, dt * 16);
+      cur.x += (prev.x - 10 - cur.x) * tailLerp;
+      cur.y += (prev.y + 5 + Math.sin(s.windPhase * 2 + i) * 3 - cur.y) * tailLerp;
     }
 
     // Spawn enemy kites
@@ -264,7 +279,7 @@ export const kiteDuelGame: Pack30GameDef<KiteState> = {
         // Enemy body collides with player kite
         const bodyDist = Math.hypot(s.px - k.x, s.py - k.y);
         if (bodyDist < 24) {
-          s.lives--;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           s.invuln = 1.1;
           k.cut = true;
@@ -380,7 +395,7 @@ export const kiteDuelGame: Pack30GameDef<KiteState> = {
     ctx.stroke();
 
     // Player crimson phoenix kite
-    const blink = s.invuln > 0 && Math.floor(s.elapsed * 16) % 2 === 0;
+    const blink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     if (!blink) {
       if (s.dashTimer > 0) {
         drawGlowCircle(ctx, s.px, s.py, 44, 'rgba(250, 204, 21, 0.45)', 'rgba(225, 29, 72, 0)');
@@ -624,7 +639,7 @@ export const mosaicMirrorGame: Pack30GameDef<MosaicState> = {
       'rgba(122, 98, 78, 0.16)',
     );
     ctx.fillStyle = '#573D28';
-    ctx.font = '700 12px Inter, sans-serif';
+    ctx.font = '700 12px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`MÀN ${s.stage} · THỜI GIAN MEN KHÔ: ${s.timer.toFixed(1)}s`, PACK_W / 2, 58);
 
@@ -638,7 +653,7 @@ export const mosaicMirrorGame: Pack30GameDef<MosaicState> = {
 
     // Labels
     ctx.fillStyle = '#7A624E';
-    ctx.font = '700 11px Inter, sans-serif';
+    ctx.font = '700 11px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.fillText('BẢN MẪU GỐC', leftStartX + boardW / 2, 92);
     ctx.fillStyle = '#C2410C';
     ctx.fillText('GẠCH ĐỐI XỨNG (CHẠM ĐỔI MÀU)', rightStartX + boardW / 2, 92);
@@ -707,14 +722,14 @@ export const mosaicMirrorGame: Pack30GameDef<MosaicState> = {
     // Match counter footer
     const matchedCount = countMirrorMatches(s.left, s.right);
     ctx.fillStyle = '#4B3624';
-    ctx.font = '700 13px Inter, sans-serif';
+    ctx.font = '700 13px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.fillText(`Đã khớp gương: ${matchedCount}/${s.rows * s.cols} viên`, PACK_W / 2, PACK_H - 36);
   },
   getHud(s) {
     return {
       score: s.score,
       combo: s.combo,
-      lives: Math.max(1, Math.ceil((s.timer / s.maxTimer) * 3)),
+      lives: s.timer <= 0 ? 0 : Math.max(1, Math.ceil((s.timer / s.maxTimer) * 3)),
       maxLives: 3,
       metricLabel: 'Màn gốm',
       metricValue: `#${s.stage}`,
@@ -726,6 +741,8 @@ export const mosaicMirrorGame: Pack30GameDef<MosaicState> = {
 // ============================================================================
 // #53 Thắp Sáng Chuỗi Hải Đăng (beacon-chain) — Strategy
 // ============================================================================
+
+const BEACON_LIT_FUEL = 15;
 
 interface Lighthouse {
   x: number;
@@ -763,7 +780,7 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
   rule5s: 'Tiếp lửa cho 5 ngọn hải đăng để dẫn đoàn thuyền buồm vượt rạn đá ngầm trong đêm bão!',
   twist: 'Hai hải đăng liền kề cùng sáng trên 50% tạo Cầu Ánh Sáng Liên Hoàn x2 điểm dẫn tàu!',
   controlsPc: 'Phím 1–5 hoặc Click trực tiếp hải đăng để châm lửa',
-  controlsMobile: 'Chạm trực tiếp vào từng tháp hải đăng để tiếp lửa',
+  controlsMobile: 'Chạm trực tiếp vào từng tháp hải đăng hoặc bấm nút 1–5',
   theme: 'dark',
   bgHex: '#071324',
   surfaceHex: '#0F2038',
@@ -771,7 +788,7 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
   accentHex: '#F59E0B',
   textHex: '#F1F5F9',
   mutedHex: '#94A3B8',
-  mobilePad: 'lanes4',
+  mobilePad: 'lanes5',
   init(rng) {
     const towers: Lighthouse[] = [
       { x: 84, y: 150, fuel: 76, angle: 0.4 },
@@ -830,8 +847,8 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
     for (let i = 0; i < s.towers.length; i++) {
       const t = s.towers[i];
       t.fuel = Math.max(0, t.fuel - drainRate * dt);
-      t.angle += (t.fuel > 10 ? 1.9 : 0.2) * dt;
-      if (t.fuel > 12) litCount++;
+      t.angle += (t.fuel >= BEACON_LIT_FUEL ? 1.9 : 0.2) * dt;
+      if (t.fuel >= BEACON_LIT_FUEL) litCount++;
     }
 
     if (litCount === 0) {
@@ -885,10 +902,10 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
         }
       }
 
-      if (bestDist < 22 && nearest.fuel < 15 && ship.safe) {
+      if (bestDist < 22 && nearest.fuel < BEACON_LIT_FUEL && ship.safe) {
         // Ship hits dark reef!
         ship.safe = false;
-        s.lives--;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
         juice.addShake(11);
         juice.addFlash('#EF4444', 0.25);
@@ -952,7 +969,7 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
     // Draw Lighthouses
     for (let i = 0; i < s.towers.length; i++) {
       const t = s.towers[i];
-      const lit = t.fuel >= 15;
+      const lit = t.fuel >= BEACON_LIT_FUEL;
 
       // Sweeping golden lighthouse cone
       if (lit) {
@@ -1013,7 +1030,7 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
         'rgba(255,255,255,0.14)',
       );
       ctx.fillStyle = '#CBD5E1';
-      ctx.font = '700 10px Inter, sans-serif';
+      ctx.font = '700 10px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`[${i + 1}]`, t.x, t.y + 46);
     }
@@ -1048,7 +1065,7 @@ export const beaconChainGame: Pack30GameDef<BeaconState> = {
     drawVignette(ctx, PACK_W, PACK_H, 0.36);
   },
   getHud(s) {
-    const lit = s.towers.filter((t) => t.fuel >= 15).length;
+    const lit = s.towers.filter((t) => t.fuel >= BEACON_LIT_FUEL).length;
     return {
       score: s.score,
       combo: s.combo,
@@ -1144,11 +1161,11 @@ export const silkRibbonDanceGame: Pack30GameDef<SilkState> = {
       s.spawnTimer = Math.max(0.32, 0.72 - s.elapsed * 0.005);
     }
 
-    // Detect lane taps
-    const triggered: number[] = [];
+    // Detect lane taps (deduplicated so simultaneous key + click in same lane never wipes combo)
+    const triggered = new Set<number>();
     for (let i = 0; i < 4; i++) {
       if (input.justPressed.has(SILK_KEYS[i]) || input.justPressed.has(SILK_DIGITS[i])) {
-        triggered.push(i);
+        triggered.add(i);
       }
     }
     if (input.justClicked) {
@@ -1161,7 +1178,7 @@ export const silkRibbonDanceGame: Pack30GameDef<SilkState> = {
           bestLane = i;
         }
       }
-      if (bestDist < 68) triggered.push(bestLane);
+      if (bestDist < 68) triggered.add(bestLane);
     }
 
     for (const lane of triggered) {
@@ -1202,13 +1219,15 @@ export const silkRibbonDanceGame: Pack30GameDef<SilkState> = {
       }
     }
 
-    // Update ribbon trail smoothly
-    s.ribbonTrail[0].x += (s.ribbonX - s.ribbonTrail[0].x) * Math.min(1, dt * 18);
+    // Update ribbon trail smoothly (dt-invariant exponential decay)
+    const headLerp = 1 - Math.exp(-18 * dt);
+    const segLerp = 1 - Math.exp(-14 * dt);
+    s.ribbonTrail[0].x += (s.ribbonX - s.ribbonTrail[0].x) * headLerp;
     s.ribbonTrail[0].y = SILK_HIT_Y;
     for (let i = 1; i < s.ribbonTrail.length; i++) {
       const prev = s.ribbonTrail[i - 1];
       const cur = s.ribbonTrail[i];
-      cur.x += (prev.x + Math.sin(s.elapsed * 7 + i * 0.6) * 6 - cur.x) * Math.min(1, dt * 14);
+      cur.x += (prev.x + Math.sin(s.elapsed * 7 + i * 0.6) * 6 - cur.x) * segLerp;
       cur.y = SILK_HIT_Y - i * 11;
     }
 
@@ -1263,7 +1282,7 @@ export const silkRibbonDanceGame: Pack30GameDef<SilkState> = {
       ctx.stroke();
 
       ctx.fillStyle = '#FECDD3';
-      ctx.font = '700 11px Inter, sans-serif';
+      ctx.font = '700 11px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(labels[i], lx, PACK_H - 18);
     }
@@ -1549,7 +1568,7 @@ export const alchemistVaultGame: Pack30GameDef<AlchemistState> = {
       const f = FLASK_META[s.selected[0]];
       drawGlowCircle(ctx, 96, 168, 22, f.col, 'rgba(0,0,0,0)');
       ctx.fillStyle = f.light;
-      ctx.font = '800 11px Inter, sans-serif';
+      ctx.font = '800 11px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`${f.name} + ?`, 96, 172);
     }
@@ -1577,7 +1596,7 @@ export const alchemistVaultGame: Pack30GameDef<AlchemistState> = {
       // Weakness badge & HP bar
       drawGaugeBar(ctx, m.x - 20, 196, 40, 5, m.hp / m.maxHp, weak.col, 'rgba(255,255,255,0.16)');
       ctx.fillStyle = weak.light;
-      ctx.font = '700 10px Inter, sans-serif';
+      ctx.font = '700 10px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`Yếu: ${weak.name}`, m.x, 190);
     }
@@ -1601,7 +1620,7 @@ export const alchemistVaultGame: Pack30GameDef<AlchemistState> = {
       );
       drawFacetedGem(ctx, fx, fy - 8, 16, f.col, f.light, '#0F172A');
       ctx.fillStyle = '#ECFDF5';
-      ctx.font = '800 12px Inter, sans-serif';
+      ctx.font = '800 12px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`[${i + 1}] ${f.name}`, fx, fy + 32);
     }

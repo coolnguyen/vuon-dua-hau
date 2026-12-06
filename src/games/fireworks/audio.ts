@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeScaleIndex } from '../../core/audio';
 class FireworksSoundEngine {
   private muted = false;
 
@@ -47,7 +47,7 @@ class FireworksSoundEngine {
     thump.stop(now + 0.25);
 
     const pentatonic = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66];
-    const freq = pentatonic[Math.min(pentatonic.length - 1, Math.max(0, chain - 1))];
+    const freq = pentatonic[safeScaleIndex(chain - 1, pentatonic.length)];
     const chime = ctx.createOscillator();
     const cGain = ctx.createGain();
     chime.type = 'sine';

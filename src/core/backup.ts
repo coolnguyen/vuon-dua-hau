@@ -125,11 +125,20 @@ export function exportProgressBackup(): HubBackupPayload {
   };
 }
 
+export interface BackupImportOptions {
+  /** 'overwrite' replaces stored records; 'merge' keeps the highest records across local and backup */
+  mode?: 'overwrite' | 'merge';
+}
+
 /**
  * Strictly validates and restores a JSON backup across all 10 legacy physics keys,
  * 60 Pack30 keys, favorites, recents, and mute state without breaking any storage schema.
  */
-export function importProgressBackup(rawJson: string): BackupImportResult {
+export function importProgressBackup(
+  rawJson: string,
+  options?: BackupImportOptions,
+): BackupImportResult {
+  const merge = options?.mode === 'merge';
   if (!rawJson || !rawJson.trim()) {
     return { ok: false, error: 'Dữ liệu sao lưu đang trống.' };
   }
@@ -159,12 +168,13 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.lantern && typeof orig.lantern === 'object' && !Array.isArray(orig.lantern)) {
       const r = orig.lantern as Record<string, unknown>;
+      const cur = merge ? loadRecord() : null;
       const clean: LanternRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestStage: cleanInt(r.bestStage, 1, maxLanternStage),
-        totalLanternsLit: cleanInt(r.totalLanternsLit, 0),
-        bestShotCombo: cleanInt(r.bestShotCombo, 0),
-        gamesPlayed: cleanInt(r.gamesPlayed, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestStage: Math.max(cur?.bestStage ?? 1, cleanInt(r.bestStage, 1, maxLanternStage)),
+        totalLanternsLit: Math.max(cur?.totalLanternsLit ?? 0, cleanInt(r.totalLanternsLit, 0)),
+        bestShotCombo: Math.max(cur?.bestShotCombo ?? 0, cleanInt(r.bestShotCombo, 0)),
+        gamesPlayed: Math.max(cur?.gamesPlayed ?? 0, cleanInt(r.gamesPlayed, 0)),
       };
       safeSetStorage('den_long_rung_tre_record_v1', JSON.stringify(clean));
       loadRecord(); // Sync module memory cache immediately
@@ -173,11 +183,12 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.suika && typeof orig.suika === 'object' && !Array.isArray(orig.suika)) {
       const r = orig.suika as Record<string, unknown>;
+      const cur = merge ? loadSuikaRecord() : null;
       const clean: SuikaRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestTier: cleanInt(r.bestTier, 0, maxSuikaTier),
-        gamesPlayed: cleanInt(r.gamesPlayed, 0),
-        watermelonsCreated: cleanInt(r.watermelonsCreated, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestTier: Math.max(cur?.bestTier ?? 0, cleanInt(r.bestTier, 0, maxSuikaTier)),
+        gamesPlayed: Math.max(cur?.gamesPlayed ?? 0, cleanInt(r.gamesPlayed, 0)),
+        watermelonsCreated: Math.max(cur?.watermelonsCreated ?? 0, cleanInt(r.watermelonsCreated, 0)),
       };
       safeSetStorage('vuon_dua_hau_record_v1', JSON.stringify(clean));
       loadSuikaRecord();
@@ -186,11 +197,12 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.stones && typeof orig.stones === 'object' && !Array.isArray(orig.stones)) {
       const r = orig.stones as Record<string, unknown>;
+      const cur = merge ? loadStoneRecord() : null;
       const clean: StoneRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestHeight: cleanInt(r.bestHeight, 0),
-        bestStreak: cleanInt(r.bestStreak, 0),
-        gamesPlayed: cleanInt(r.gamesPlayed, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestHeight: Math.max(cur?.bestHeight ?? 0, cleanInt(r.bestHeight, 0)),
+        bestStreak: Math.max(cur?.bestStreak ?? 0, cleanInt(r.bestStreak, 0)),
+        gamesPlayed: Math.max(cur?.gamesPlayed ?? 0, cleanInt(r.gamesPlayed, 0)),
       };
       safeSetStorage('thap_da_can_bang_record_v1', JSON.stringify(clean));
       loadStoneRecord();
@@ -199,10 +211,11 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.koi && typeof orig.koi === 'object' && !Array.isArray(orig.koi)) {
       const r = orig.koi as Record<string, unknown>;
+      const cur = merge ? loadKoiRecord() : null;
       const clean: KoiRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestRound: cleanInt(r.bestRound, 1, 9999),
-        orbsPocketed: cleanInt(r.orbsPocketed, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestRound: Math.max(cur?.bestRound ?? 1, cleanInt(r.bestRound, 1, 9999)),
+        orbsPocketed: Math.max(cur?.orbsPocketed ?? 0, cleanInt(r.orbsPocketed, 0)),
       };
       safeSetStorage('ho_ca_koi_record_v1', JSON.stringify(clean));
       loadKoiRecord();
@@ -211,9 +224,10 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.kite && typeof orig.kite === 'object' && !Array.isArray(orig.kite)) {
       const r = orig.kite as Record<string, unknown>;
+      const cur = merge ? loadKiteRecord() : null;
       const clean: KiteRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestDistance: cleanInt(r.bestDistance, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestDistance: Math.max(cur?.bestDistance ?? 0, cleanInt(r.bestDistance, 0)),
       };
       safeSetStorage('canh_dieu_luot_gio_record_v1', JSON.stringify(clean));
       loadKiteRecord();
@@ -222,9 +236,10 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.slingshot && typeof orig.slingshot === 'object' && !Array.isArray(orig.slingshot)) {
       const r = orig.slingshot as Record<string, unknown>;
+      const cur = merge ? loadSlingshotRecord() : null;
       const clean: SlingshotRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestStage: cleanInt(r.bestStage, 1, 9999),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestStage: Math.max(cur?.bestStage ?? 1, cleanInt(r.bestStage, 1, 9999)),
       };
       safeSetStorage('khu_vuon_slingshot_record_v1', JSON.stringify(clean));
       if (clean.bestScore > 0) restoredGames++;
@@ -232,9 +247,10 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.bridge && typeof orig.bridge === 'object' && !Array.isArray(orig.bridge)) {
       const r = orig.bridge as Record<string, unknown>;
+      const cur = merge ? loadBridgeRecord() : null;
       const clean: BridgeRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestCombo: cleanInt(r.bestCombo, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestCombo: Math.max(cur?.bestCombo ?? 0, cleanInt(r.bestCombo, 0)),
       };
       safeSetStorage('khu_vuon_bridge_record_v1', JSON.stringify(clean));
       if (clean.bestScore > 0) restoredGames++;
@@ -242,9 +258,10 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.labyrinth && typeof orig.labyrinth === 'object' && !Array.isArray(orig.labyrinth)) {
       const r = orig.labyrinth as Record<string, unknown>;
+      const cur = merge ? loadLabyrinthRecord() : null;
       const clean: LabyrinthRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestStage: cleanInt(r.bestStage, 1, 9999),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestStage: Math.max(cur?.bestStage ?? 1, cleanInt(r.bestStage, 1, 9999)),
       };
       safeSetStorage('khu_vuon_labyrinth_record_v1', JSON.stringify(clean));
       if (clean.bestScore > 0) restoredGames++;
@@ -252,9 +269,10 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.gears && typeof orig.gears === 'object' && !Array.isArray(orig.gears)) {
       const r = orig.gears as Record<string, unknown>;
+      const cur = merge ? loadGearsRecord() : null;
       const clean: GearsRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestDelivered: cleanInt(r.bestDelivered, 0),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestDelivered: Math.max(cur?.bestDelivered ?? 0, cleanInt(r.bestDelivered, 0)),
       };
       safeSetStorage('khu_vuon_gears_record_v1', JSON.stringify(clean));
       if (clean.bestScore > 0) restoredGames++;
@@ -262,10 +280,11 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
 
     if (orig.fireworks && typeof orig.fireworks === 'object' && !Array.isArray(orig.fireworks)) {
       const r = orig.fireworks as Record<string, unknown>;
+      const cur = merge ? loadFireworksRecord() : null;
       const clean: FireworksRecord = {
-        bestScore: cleanInt(r.bestScore, 0),
-        bestChain: cleanInt(r.bestChain, 0),
-        bestWave: cleanInt(r.bestWave, 1, 9999),
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        bestChain: Math.max(cur?.bestChain ?? 0, cleanInt(r.bestChain, 0)),
+        bestWave: Math.max(cur?.bestWave ?? 1, cleanInt(r.bestWave, 1, 9999)),
       };
       safeSetStorage('khu_vuon_fireworks_record_v1', JSON.stringify(clean));
       if (clean.bestScore > 0) restoredGames++;
@@ -280,40 +299,41 @@ export function importProgressBackup(rawJson: string): BackupImportResult {
         continue;
       }
       const r = rawVal as Record<string, unknown>;
-      const dateStr = typeof r.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDate)
-        ? r.dailyDate
-        : today;
+      const dateStr =
+        typeof r.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDate)
+          ? r.dailyDate
+          : '';
+      const cur = merge ? loadPack30Record(id) : null;
+      const incomingDaily = dateStr === today ? cleanInt(r.dailyBest, 0) : 0;
       const clean: Pack30Record = {
-        bestScore: cleanInt(r.bestScore, 0),
-        dailyBest: dateStr === today ? cleanInt(r.dailyBest, 0) : 0,
+        bestScore: Math.max(cur?.bestScore ?? 0, cleanInt(r.bestScore, 0)),
+        dailyBest: Math.max(cur?.dailyBest ?? 0, incomingDaily),
         dailyDate: today,
-        plays: cleanInt(r.plays, 0),
+        plays: Math.max(cur?.plays ?? 0, cleanInt(r.plays, 0)),
       };
       safeSetStorage(`kvvl_p30_rec_v1_${id}`, JSON.stringify(clean));
-      if (clean.bestScore > 0 || clean.plays > 0) restoredGames++;
+      if (clean.bestScore > 0 || clean.dailyBest > 0 || clean.plays > 0) restoredGames++;
     }
   }
 
   let favoritesCount = loadFavoriteGames().length;
   if (Array.isArray(root.favorites)) {
+    const incomingFavs = root.favorites.filter(
+      (id): id is string => typeof id === 'string' && isValidPlayableGameId(id),
+    );
     const uniqFavs = Array.from(
-      new Set(
-        root.favorites.filter(
-          (id): id is string => typeof id === 'string' && isValidPlayableGameId(id),
-        ),
-      ),
+      new Set(merge ? [...loadFavoriteGames(), ...incomingFavs] : incomingFavs),
     );
     safeSetStorage('kvvl_hub_favorites_v1', JSON.stringify(uniqFavs));
     favoritesCount = uniqFavs.length;
   }
 
   if (Array.isArray(root.recents)) {
+    const incomingRecents = root.recents.filter(
+      (id): id is string => typeof id === 'string' && isValidPlayableGameId(id),
+    );
     const uniqRecents = Array.from(
-      new Set(
-        root.recents.filter(
-          (id): id is string => typeof id === 'string' && isValidPlayableGameId(id),
-        ),
-      ),
+      new Set(merge ? [...loadRecentGames(), ...incomingRecents] : incomingRecents),
     ).slice(0, 6);
     safeSetStorage('kvvl_hub_recents_v1', JSON.stringify(uniqRecents));
   }

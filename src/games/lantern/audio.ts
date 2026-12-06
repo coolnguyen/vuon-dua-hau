@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeAudioGain, safeScaleIndex } from '../../core/audio';
 import { type PegKind } from './levels';
 
 // Vietnamese / East-Asian Pentatonic Scale (C5 -> A6) for crystalline ascending chimes
@@ -73,7 +73,8 @@ class LanternSoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    const vol = Math.min(0.08, 0.02 + (speed / 700) * 0.06);
+    const safeSpeed = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+    const vol = safeAudioGain(0.02 + (safeSpeed / 700) * 0.06, 0.002, 0.08);
     osc.frequency.setValueAtTime(210, now);
     osc.frequency.exponentialRampToValueAtTime(125, now + 0.055);
     gain.gain.setValueAtTime(vol, now);
@@ -88,7 +89,7 @@ class LanternSoundEngine {
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const noteIdx = Math.min(PENTATONIC_HZ.length - 1, Math.max(0, combo - 1));
+    const noteIdx = safeScaleIndex(combo - 1, PENTATONIC_HZ.length);
     const freq = PENTATONIC_HZ[noteIdx];
 
     if (kind === 'bumper') {

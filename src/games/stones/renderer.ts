@@ -8,6 +8,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from './constants';
+import { prefersReducedMotion } from '../../core/juice';
 import {
   getHangingStonePosition,
   getSupportTarget,
@@ -219,54 +220,60 @@ export class StoneRenderer {
   }
 
   updateEffects(dt: number, windForce: number): void {
-    this.elapsed += dt;
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const safeDt = Math.min(dt, 0.05);
+    this.elapsed += safeDt;
+    const reduced = prefersReducedMotion();
+    const drag96 = Math.pow(0.96, safeDt * 60);
 
     // Update drifting blossom petals (visually encodes live wind direction & speed)
-    const windSpeedX = windForce * 0.42;
-    for (let i = 0; i < this.ambientPetals.length; i++) {
-      const pet = this.ambientPetals[i];
-      pet.x += (windSpeedX + Math.sin(this.elapsed * 1.6 + pet.phase) * 14) * dt;
-      pet.y += pet.speedY * dt;
-      pet.rot += (1.2 + windForce * 0.01) * dt;
-      if (pet.y > WORLD_HEIGHT + 12) {
-        pet.y = -12;
-        pet.x = Math.random() * WORLD_WIDTH;
+    if (!reduced) {
+      const windSpeedX = windForce * 0.42;
+      for (let i = 0; i < this.ambientPetals.length; i++) {
+        const pet = this.ambientPetals[i];
+        pet.x += (windSpeedX + Math.sin(this.elapsed * 1.6 + pet.phase) * 14) * safeDt;
+        pet.y += pet.speedY * safeDt;
+        pet.rot += (1.2 + windForce * 0.01) * safeDt;
+        if (pet.y > WORLD_HEIGHT + 12) {
+          pet.y = -12;
+          pet.x = Math.random() * WORLD_WIDTH;
+        }
+        if (pet.x < -16) pet.x = WORLD_WIDTH + 14;
+        if (pet.x > WORLD_WIDTH + 16) pet.x = -14;
       }
-      if (pet.x < -16) pet.x = WORLD_WIDTH + 14;
-      if (pet.x > WORLD_WIDTH + 16) pet.x = -14;
     }
 
     for (let i = 0; i < PARTICLE_POOL; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
-      p.life -= dt;
+      p.life -= safeDt;
       if (p.life <= 0) {
         p.active = false;
         continue;
       }
-      p.vy += (p.kind === 'spark' ? 140 : 280) * dt;
-      p.vx *= 0.96;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.rot += p.vrot * dt;
+      p.vy += (p.kind === 'spark' ? 140 : 280) * safeDt;
+      p.vx *= drag96;
+      p.x += p.vx * safeDt;
+      p.y += p.vy * safeDt;
+      p.rot += p.vrot * safeDt;
     }
 
     for (let i = 0; i < RING_POOL; i++) {
       const r = this.rings[i];
       if (!r.active) continue;
-      r.life -= dt;
+      r.life -= safeDt;
       if (r.life <= 0) r.active = false;
     }
 
     for (let i = 0; i < POPUP_POOL; i++) {
       const pop = this.popups[i];
       if (!pop.active) continue;
-      pop.life -= dt;
+      pop.life -= safeDt;
       if (pop.life <= 0) {
         pop.active = false;
         continue;
       }
-      pop.y -= 42 * dt;
+      pop.y -= 42 * safeDt;
     }
   }
 
@@ -313,7 +320,7 @@ export class StoneRenderer {
     ctx.save();
     let shakeX = 0;
     let shakeY = 0;
-    if (world.shakeTrauma > 0.005) {
+    if (world.shakeTrauma > 0.005 && !prefersReducedMotion()) {
       const mag = world.shakeTrauma * world.shakeTrauma * 5.2;
       shakeX = Math.sin(this.elapsed * 58) * mag;
       shakeY = Math.cos(this.elapsed * 47) * mag;
@@ -588,14 +595,14 @@ export class StoneRenderer {
         ctx.restore();
       }
 
-      // Hanging stone itself
+      // Hanging stone itself (negative angle matches y-down Canvas2D CCW tilt)
       this.drawSculptedStone(
         ctx,
         pos.x,
         pos.y,
         world.hanging.width,
         world.hanging.height,
-        world.swingAngle * 0.25,
+        -world.swingAngle * 0.25,
         world.hanging.paletteIndex,
         world.hanging.isWideSlate,
         false,
@@ -605,7 +612,7 @@ export class StoneRenderer {
       // Wooden clamp cap on top of stone
       ctx.save();
       ctx.translate(pos.x, pos.y - world.hanging.height * 0.5);
-      ctx.rotate(world.swingAngle * 0.25);
+      ctx.rotate(-world.swingAngle * 0.25);
       ctx.fillStyle = '#5D4031';
       ctx.beginPath();
       ctx.roundRect(-12, -5, 24, 7, 3);

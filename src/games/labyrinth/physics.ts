@@ -174,15 +174,19 @@ const STAGES: LabyrinthStageDef[] = [
 ];
 
 function getStageDef(stage: number): LabyrinthStageDef {
-  return STAGES[(stage - 1) % STAGES.length];
+  const safeStage = Number.isFinite(stage) ? Math.max(1, Math.floor(stage)) : 1;
+  return STAGES[(((safeStage - 1) % STAGES.length) + STAGES.length) % STAGES.length];
 }
 
 export function createLabyrinthWorld(stage = 1, score = 0, lives = 3): LabyrinthWorld {
-  const def = getStageDef(stage);
+  const safeStage = Number.isFinite(stage) ? Math.max(1, Math.floor(stage)) : 1;
+  const safeScore = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
+  const safeLives = Number.isFinite(lives) ? Math.max(0, Math.floor(lives)) : 3;
+  const def = getStageDef(safeStage);
   return {
-    stage,
-    score,
-    lives,
+    stage: safeStage,
+    score: safeScore,
+    lives: safeLives,
     ballX: def.start.x,
     ballY: def.start.y,
     ballVx: 0,
@@ -205,19 +209,25 @@ export function stepLabyrinthWorld(
   targetTiltX: number,
   targetTiltY: number,
 ): LabyrinthEvents {
-  const dt = Math.min(Math.max(rawDt, 0), 0.033);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
   const ev: LabyrinthEvents = { wallHitSpeed: 0, gemCollected: false, pitFall: false, stageCleared: false, gameOver: false };
-  if (world.isGameOver) return ev;
+  if (world.isGameOver || dt <= 0) return ev;
 
   world.stageElapsed += dt;
 
-  // Smooth tilt response
-  const tx = Math.max(-1, Math.min(1, targetTiltX));
-  const ty = Math.max(-1, Math.min(1, targetTiltY));
-  world.tiltX += (tx - world.tiltX) * Math.min(1, 14 * dt);
-  world.tiltY += (ty - world.tiltY) * Math.min(1, 14 * dt);
+  // Smooth tilt response normalized to the unit disk (eliminates +41.4% diagonal gravity)
+  let tx = Number.isFinite(targetTiltX) ? Math.max(-1, Math.min(1, targetTiltX)) : 0;
+  let ty = Number.isFinite(targetTiltY) ? Math.max(-1, Math.min(1, targetTiltY)) : 0;
+  const tiltMag = Math.hypot(tx, ty);
+  if (tiltMag > 1) {
+    tx /= tiltMag;
+    ty /= tiltMag;
+  }
+  const tiltLerp = 1 - Math.exp(-14 * dt);
+  world.tiltX += (tx - world.tiltX) * tiltLerp;
+  world.tiltY += (ty - world.tiltY) * tiltLerp;
 
-  const substeps = 4;
+  const substeps = Math.max(4, Math.ceil(dt * 240));
   const sdt = dt / substeps;
   const drag = Math.exp(-1.9 * sdt);
   const maxSpeed = 340;
@@ -256,21 +266,49 @@ export function stepLabyrinthWorld(
     for (let iter = 0; iter < 2; iter++) {
       if (world.ballX < minPos) {
         world.ballX = minPos;
-        ev.wallHitSpeed = Math.max(ev.wallHitSpeed, Math.abs(world.ballVx));
-        world.ballVx = Math.abs(world.ballVx) * 0.38;
+        if (world.ballVx < 0) {
+          const impact = -world.ballVx;
+          if (impact > 20) {
+            ev.wallHitSpeed = Math.max(ev.wallHitSpeed, impact);
+            world.ballVx = impact * 0.38;
+          } else {
+            world.ballVx = 0;
+          }
+        }
       } else if (world.ballX > maxPos) {
         world.ballX = maxPos;
-        ev.wallHitSpeed = Math.max(ev.wallHitSpeed, Math.abs(world.ballVx));
-        world.ballVx = -Math.abs(world.ballVx) * 0.38;
+        if (world.ballVx > 0) {
+          const impact = world.ballVx;
+          if (impact > 20) {
+            ev.wallHitSpeed = Math.max(ev.wallHitSpeed, impact);
+            world.ballVx = -impact * 0.38;
+          } else {
+            world.ballVx = 0;
+          }
+        }
       }
       if (world.ballY < minPos) {
         world.ballY = minPos;
-        ev.wallHitSpeed = Math.max(ev.wallHitSpeed, Math.abs(world.ballVy));
-        world.ballVy = Math.abs(world.ballVy) * 0.38;
+        if (world.ballVy < 0) {
+          const impact = -world.ballVy;
+          if (impact > 20) {
+            ev.wallHitSpeed = Math.max(ev.wallHitSpeed, impact);
+            world.ballVy = impact * 0.38;
+          } else {
+            world.ballVy = 0;
+          }
+        }
       } else if (world.ballY > maxPos) {
         world.ballY = maxPos;
-        ev.wallHitSpeed = Math.max(ev.wallHitSpeed, Math.abs(world.ballVy));
-        world.ballVy = -Math.abs(world.ballVy) * 0.38;
+        if (world.ballVy > 0) {
+          const impact = world.ballVy;
+          if (impact > 20) {
+            ev.wallHitSpeed = Math.max(ev.wallHitSpeed, impact);
+            world.ballVy = -impact * 0.38;
+          } else {
+            world.ballVy = 0;
+          }
+        }
       }
 
       for (const w of world.walls) {
@@ -314,9 +352,15 @@ export function stepLabyrinthWorld(
           world.ballY += ny * pen;
           const vn = world.ballVx * nx + world.ballVy * ny;
           if (vn < 0) {
-            ev.wallHitSpeed = Math.max(ev.wallHitSpeed, -vn);
-            world.ballVx -= 1.38 * vn * nx;
-            world.ballVy -= 1.38 * vn * ny;
+            const impact = -vn;
+            if (impact > 20) {
+              ev.wallHitSpeed = Math.max(ev.wallHitSpeed, impact);
+              world.ballVx -= 1.38 * vn * nx;
+              world.ballVy -= 1.38 * vn * ny;
+            } else {
+              world.ballVx -= vn * nx;
+              world.ballVy -= vn * ny;
+            }
           }
         }
       }
@@ -331,10 +375,21 @@ export function stepLabyrinthWorld(
       }
     }
 
+    // Goal socket check per substep (checked BEFORE pit & 28s timeout so buzzer-beater / grazing finishes win!)
+    if (Math.hypot(world.ballX - world.goal.x, world.ballY - world.goal.y) < world.goal.r - 1) {
+      const timeBonus = Math.max(40, Math.round(240 - world.stageElapsed * 8));
+      world.score += 220 + timeBonus;
+      const nextStage = world.stage + 1;
+      const next = createLabyrinthWorld(nextStage, world.score, Math.min(3, world.lives));
+      Object.assign(world, next);
+      ev.stageCleared = true;
+      return ev;
+    }
+
     // Pit fall check per substep
     for (const pit of world.pits) {
       if (Math.hypot(pit.x - world.ballX, pit.y - world.ballY) < pit.r - 1) {
-        world.lives -= 1;
+        world.lives = Math.max(0, world.lives - 1);
         ev.pitFall = true;
         if (world.lives <= 0) {
           world.isGameOver = true;
@@ -353,7 +408,7 @@ export function stepLabyrinthWorld(
 
   // Stage time limit pressure (28 seconds per maze)
   if (world.stageElapsed >= 28) {
-    world.lives -= 1;
+    world.lives = Math.max(0, world.lives - 1);
     ev.pitFall = true;
     if (world.lives <= 0) {
       world.isGameOver = true;
@@ -366,16 +421,6 @@ export function stepLabyrinthWorld(
       world.stageElapsed = 0;
     }
     return ev;
-  }
-
-  // Goal socket check
-  if (Math.hypot(world.ballX - world.goal.x, world.ballY - world.goal.y) < world.goal.r - 1) {
-    const timeBonus = Math.max(40, Math.round(240 - world.stageElapsed * 8));
-    world.score += 220 + timeBonus;
-    const nextStage = world.stage + 1;
-    const next = createLabyrinthWorld(nextStage, world.score, Math.min(3, world.lives));
-    Object.assign(world, next);
-    ev.stageCleared = true;
   }
 
   return ev;

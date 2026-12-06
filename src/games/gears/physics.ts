@@ -87,6 +87,7 @@ export function toggleAllGears(world: GearsWorld): boolean {
 }
 
 export function findGearAtPoint(world: GearsWorld, x: number, y: number): BrassGear | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   for (const g of world.gears) {
     if (Math.hypot(x - g.x, y - g.y) <= g.radius + 14) {
       return g;
@@ -100,14 +101,15 @@ export function stepGearsWorld(
   rawDt: number,
   rng: () => number = Math.random,
 ): GearsStepEvents {
-  const dt = Math.min(Math.max(rawDt, 0), 0.033);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
   const ev: GearsStepEvents = { gearContact: false, delivered: 0, jammed: false, gameOver: false };
-  if (world.isGameOver) return ev;
+  if (world.isGameOver || dt <= 0) return ev;
 
   world.elapsed += dt;
 
+  const TWO_PI = Math.PI * 2;
   for (const g of world.gears) {
-    g.angle += g.dir * g.omega * dt;
+    g.angle = (g.angle + g.dir * g.omega * dt) % TWO_PI;
     if (g.flash > 0) g.flash = Math.max(0, g.flash - dt);
   }
 
@@ -129,9 +131,10 @@ export function stepGearsWorld(
     });
   }
 
-  const substeps = 3;
+  const substeps = Math.max(1, Math.ceil(dt / (1 / 180)));
   const sdt = dt / substeps;
   const drag = Math.exp(-0.25 * sdt);
+  const driveK = 1 - Math.exp(-22 * sdt);
 
   for (let s = 0; s < substeps; s++) {
     for (const m of world.marbles) {
@@ -143,37 +146,45 @@ export function stepGearsWorld(
       // Outer clock housing walls
       if (m.x - m.radius < 14) {
         m.x = 14 + m.radius;
-        m.vx = Math.abs(m.vx) * 0.72;
+        if (m.vx < 0) m.vx = Math.abs(m.vx) * 0.72;
       } else if (m.x + m.radius > CLOCK_WIDTH - 14) {
         m.x = CLOCK_WIDTH - 14 - m.radius;
-        m.vx = -Math.abs(m.vx) * 0.72;
+        if (m.vx > 0) m.vx = -Math.abs(m.vx) * 0.72;
       }
 
-      // Rotating gear collisions (normal reflection + tangential tooth drive)
+      // Rotating gear collisions (orthonormal normal restitution + exponential tangential tooth drive)
       for (const g of world.gears) {
         const dx = m.x - g.x;
         const dy = m.y - g.y;
         const dist = Math.hypot(dx, dy);
         const minDist = g.radius + m.radius + 4; // +4 accounts for gear teeth rim
-        if (dist < minDist && dist > 0.001) {
-          const nx = dx / dist;
-          const ny = dy / dist;
+        if (dist < minDist) {
+          let nx: number;
+          let ny: number;
+          if (dist > 1e-5) {
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            nx = 0;
+            ny = -1;
+          }
           m.x = g.x + nx * minDist;
           m.y = g.y + ny * minDist;
 
           // Tangent vector in screen coords (y-down): clockwise (+1) tangent at (nx, ny) is (-ny, nx)
           const tx = -ny * g.dir;
           const ty = nx * g.dir;
-          const surfaceSpeed = g.omega * g.radius * 1.45;
+          const surfaceSpeed = g.omega * g.radius * 1.35;
 
           const vn = m.vx * nx + m.vy * ny;
-          if (vn < 0) {
-            m.vx -= 1.48 * vn * nx;
-            m.vy -= 1.48 * vn * ny;
-          }
-          // Blend tangential drive from cog teeth
-          m.vx = m.vx * 0.58 + tx * surfaceSpeed * 0.92;
-          m.vy = m.vy * 0.65 + ty * surfaceSpeed * 0.72;
+          const vt = m.vx * tx + m.vy * ty;
+          const isBounceImpact = vn < -18;
+          const newVn = isBounceImpact ? -0.48 * vn : Math.max(0, vn);
+          // Discrete bounce engages cog teeth once impulsively; sustained riding accelerates exponentially with sdt
+          const blend = isBounceImpact ? 0.65 : driveK;
+          const newVt = vt + (surfaceSpeed - vt) * blend;
+          m.vx = newVn * nx + newVt * tx;
+          m.vy = newVn * ny + newVt * ty;
           ev.gearContact = true;
         }
       }
@@ -188,9 +199,17 @@ export function stepGearsWorld(
         const dy = b.y - a.y;
         const dist = Math.hypot(dx, dy);
         const minDist = a.radius + b.radius;
-        if (dist > 0.001 && dist < minDist) {
-          const nx = dx / dist;
-          const ny = dy / dist;
+        if (dist < minDist) {
+          let nx: number;
+          let ny: number;
+          if (dist > 1e-5) {
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            const fallbackAngle = ((a.id + b.id) % 8) * (Math.PI / 4);
+            nx = Math.cos(fallbackAngle);
+            ny = Math.sin(fallbackAngle);
+          }
           const overlap = minDist - dist;
           const invA = a.kind === 'gold' ? 1 / 1.45 : 1;
           const invB = b.kind === 'gold' ? 1 / 1.45 : 1;
@@ -215,6 +234,17 @@ export function stepGearsWorld(
         }
       }
     }
+
+    // Re-clamp outer walls after marble-marble separation
+    for (const m of world.marbles) {
+      if (m.x - m.radius < 14) {
+        m.x = 14 + m.radius;
+        if (m.vx < 0) m.vx = Math.abs(m.vx) * 0.72;
+      } else if (m.x + m.radius > CLOCK_WIDTH - 14) {
+        m.x = CLOCK_WIDTH - 14 - m.radius;
+        if (m.vx > 0) m.vx = -Math.abs(m.vx) * 0.72;
+      }
+    }
   }
 
   // Bottom chute evaluation:
@@ -223,11 +253,15 @@ export function stepGearsWorld(
   // Right chime funnel: x > 344
   const remaining: ClockMarble[] = [];
   for (const m of world.marbles) {
+    if (world.isGameOver) {
+      remaining.push(m);
+      continue;
+    }
     if (m.y >= FUNNEL_Y) {
       const inJamTrap = m.x >= 176 && m.x <= 344;
       if (inJamTrap) {
         if (world.elapsed > 0.8) {
-          world.lives -= 1;
+          world.lives = Math.max(0, world.lives - 1);
           world.combo = 0;
           ev.jammed = true;
           if (world.lives <= 0) {

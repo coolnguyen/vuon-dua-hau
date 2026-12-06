@@ -529,16 +529,34 @@ export function stepClayPhysics(
   force: number,
   dt: number,
 ): void {
-  if (Math.abs(force) > 0.01) {
-    clayVel[activeBand] += force * dt;
-    if (activeBand > 0) clayVel[activeBand - 1] += force * 0.22 * dt;
-    if (activeBand < 4) clayVel[activeBand + 1] += force * 0.22 * dt;
+  if (
+    !Array.isArray(clay) ||
+    !Array.isArray(clayVel) ||
+    clay.length < 5 ||
+    clayVel.length < 5 ||
+    !Number.isFinite(dt) ||
+    dt <= 0 ||
+    !Number.isFinite(force)
+  ) {
+    return;
   }
-  const damp = Math.exp(-11 * dt);
+  const safeDt = Math.min(dt, 0.2);
+  const band = Number.isInteger(activeBand) && activeBand >= 0 && activeBand <= 4 ? activeBand : -1;
+  if (band >= 0 && Math.abs(force) > 0.01) {
+    clayVel[band] = (Number.isFinite(clayVel[band]) ? clayVel[band] : 0) + force * safeDt;
+    if (band > 0) clayVel[band - 1] = (Number.isFinite(clayVel[band - 1]) ? clayVel[band - 1] : 0) + force * 0.22 * safeDt;
+    if (band < 4) clayVel[band + 1] = (Number.isFinite(clayVel[band + 1]) ? clayVel[band + 1] : 0) + force * 0.22 * safeDt;
+  }
+  const damp = Math.exp(-11 * safeDt);
   for (let i = 0; i < 5; i++) {
-    clayVel[i] *= damp;
-    clay[i] = clamp(clay[i] + clayVel[i] * dt, 26, 116);
-    if (clay[i] <= 26 || clay[i] >= 116) clayVel[i] *= -0.25;
+    const v = Number.isFinite(clayVel[i]) ? clayVel[i] * damp : 0;
+    clayVel[i] = v;
+    const c0 = Number.isFinite(clay[i]) ? clay[i] : 70;
+    const next = clamp(c0 + v * safeDt, 26, 116);
+    clay[i] = next;
+    if ((next <= 26 && v < 0) || (next >= 116 && v > 0)) {
+      clayVel[i] = Math.abs(v) > 8 ? -v * 0.25 : 0;
+    }
   }
 }
 
@@ -913,6 +931,7 @@ interface PondBalanceState extends Pack30BaseState {
   season: 'Nắng ấm' | 'Nắng gắt (Tảo tăng)' | 'Hạc di cư (+Hạc)' | 'Mùa cá đẻ (+Cá)';
   seasonTimer: number;
   scoreAccum: number;
+  balanceStreak?: number;
 }
 
 const POND_SEASONS: PondBalanceState['season'][] = [
@@ -958,6 +977,7 @@ const pondBalanceGame: Pack30GameDef<PondBalanceState> = {
       season: 'Nắng ấm',
       seasonTimer: 6,
       scoreAccum: 0,
+      balanceStreak: 0,
     };
   },
   step(s, dt, input, juice, audio) {
@@ -972,19 +992,28 @@ const pondBalanceGame: Pack30GameDef<PondBalanceState> = {
       juice.popup(PACK_W / 2, 74, `THỜI TIẾT: ${s.season}`, '#0F766E');
     }
 
-    // Lotka-Volterra coupled dynamics scaled for brisk arcade feel
+    // Lotka-Volterra coupled dynamics integrated with 2nd-order RK2 midpoint method
     const pace = 1 + Math.min(0.85, s.elapsed * 0.015);
-    let dAlgae = (11.5 - (s.fish - 35) * 0.32) * pace;
-    let dFish = ((s.algae - 45) * 0.28 - (s.cranes - 36) * 0.34) * pace;
-    let dCranes = ((s.fish - 48) * 0.28 - 2.2) * pace;
+    const seasonA = s.season === 'Nắng gắt (Tảo tăng)' ? 11 : 0;
+    const seasonC = s.season === 'Hạc di cư (+Hạc)' ? 10 : 0;
+    const seasonF = s.season === 'Mùa cá đẻ (+Cá)' ? 10 : 0;
 
-    if (s.season === 'Nắng gắt (Tảo tăng)') dAlgae += 11;
-    if (s.season === 'Hạc di cư (+Hạc)') dCranes += 10;
-    if (s.season === 'Mùa cá đẻ (+Cá)') dFish += 10;
+    const deriv = (a: number, f: number, c: number): [number, number, number] => [
+      (11.5 - (f - 35) * 0.32) * pace + seasonA,
+      ((a - 45) * 0.28 - (c - 36) * 0.34) * pace + seasonF,
+      ((f - 48) * 0.28 - 2.2) * pace + seasonC,
+    ];
+    const [k1A, k1F, k1C] = deriv(s.algae, s.fish, s.cranes);
+    const halfDt = dt * 0.5;
+    const [k2A, k2F, k2C] = deriv(
+      s.algae + k1A * halfDt,
+      s.fish + k1F * halfDt,
+      s.cranes + k1C * halfDt,
+    );
 
-    s.algae += dAlgae * dt;
-    s.fish += dFish * dt;
-    s.cranes += dCranes * dt;
+    s.algae += k2A * dt;
+    s.fish += k2F * dt;
+    s.cranes += k2C * dt;
 
     // Actions
     let act: number | null = null;
@@ -1018,20 +1047,22 @@ const pondBalanceGame: Pack30GameDef<PondBalanceState> = {
     // Score ticks while balanced
     const inSafe = (v: number) => v >= 12 && v <= 92;
     if (inSafe(s.algae) && inSafe(s.fish) && inSafe(s.cranes)) {
+      s.balanceStreak = (s.balanceStreak ?? 0) + dt;
       s.scoreAccum += dt * 32;
       if (s.scoreAccum >= 10) {
         const add = Math.floor(s.scoreAccum);
         s.scoreAccum -= add;
         s.score += add;
-        s.combo = Math.floor(s.elapsed / 5) + 1;
+        s.combo = Math.floor(s.balanceStreak / 5) + 1;
       }
     }
 
     // Check collapse
     const checkSpecies = (val: number, name: string): boolean => {
       if (val <= 1 || val >= 99) {
-        s.lives -= 1;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
+        s.balanceStreak = 0;
         audio.playHurt();
         juice.addShake(10);
         juice.addFlash('#DC2626', 0.25);
@@ -1307,7 +1338,7 @@ const crossroadFlowGame: Pack30GameDef<CrossroadFlowState> = {
           if (car.waitTime >= 7.2) {
             // Road rage jam!
             car.pos = 9999;
-            s.lives -= 1;
+            s.lives = Math.max(0, s.lives - 1);
             s.combo = 0;
             audio.playHurt();
             juice.addShake(9);
@@ -1318,6 +1349,7 @@ const crossroadFlowGame: Pack30GameDef<CrossroadFlowState> = {
               s.overReason = `Đèn đỏ kéo dài gây ùn tắc nghiêm trọng (${s.crossed} xe qua).`;
               return;
             }
+            continue;
           }
         } else {
           car.waitTime = Math.max(0, car.waitTime - dt * 2);
@@ -1342,7 +1374,7 @@ const crossroadFlowGame: Pack30GameDef<CrossroadFlowState> = {
     if (nsInBox.length > 0 && ewInBox.length > 0) {
       nsInBox[0].pos = 9999;
       ewInBox[0].pos = 9999;
-      s.lives -= 1;
+      s.lives = Math.max(0, s.lives - 1);
       s.combo = 0;
       audio.playHurt();
       juice.addShake(12);

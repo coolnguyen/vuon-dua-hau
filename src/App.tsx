@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { type AllHubRecords, ArcadeHub, type PlayableGameId } from './components/ArcadeHub';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type AllHubRecords,
+  ArcadeHub,
+  type HubViewState,
+  type PlayableGameId,
+} from './components/ArcadeHub';
 import { Pack30GameRunner } from './components/Pack30GameRunner';
 import { arcadeAudio } from './core/audio';
 import type { BackupImportResult } from './core/backup';
@@ -38,18 +43,23 @@ import { loadFireworksRecord } from './games/fireworks/storage';
 
 type ActiveGame = 'hub' | PlayableGameId;
 
-const VALID_ORIGINAL_GAMES: ReadonlySet<string> = new Set([
-  'lantern',
-  'suika',
-  'stones',
-  'koi',
-  'kite',
-  'slingshot',
-  'bridge',
-  'labyrinth',
-  'gears',
-  'fireworks',
-]);
+const ORIGINAL_GAME_META: Record<
+  string,
+  { title: string; theme: 'light' | 'dark' }
+> = {
+  lantern: { title: 'Đèn Lồng Rừng Tre', theme: 'dark' },
+  suika: { title: 'Vườn Dưa Hấu', theme: 'light' },
+  stones: { title: 'Tháp Đá Cân Bằng', theme: 'light' },
+  koi: { title: 'Hồ Cá Koi Đẩy Bóng', theme: 'dark' },
+  kite: { title: 'Cánh Diều Lướt Gió', theme: 'light' },
+  slingshot: { title: 'Súng Ná Gốm Sứ', theme: 'light' },
+  bridge: { title: 'Cầu Tre Nhịp Dẻo', theme: 'light' },
+  labyrinth: { title: 'Mê Cung Nghiêng Bi', theme: 'dark' },
+  gears: { title: 'Bánh Răng Đồng Hồ', theme: 'dark' },
+  fireworks: { title: 'Pháo Hoa Đêm Rằm', theme: 'dark' },
+};
+
+const VALID_ORIGINAL_GAMES: ReadonlySet<string> = new Set(Object.keys(ORIGINAL_GAME_META));
 
 function parseRouteFromLocation(): { game: ActiveGame; daily: boolean } {
   if (typeof window === 'undefined') return { game: 'hub', daily: false };
@@ -139,15 +149,37 @@ export default function App() {
 
   const [records, setRecords] = useState<AllHubRecords>(() => loadAllRecords());
 
+  // Preserve Hub filter, sort, search query, and scroll position across Hub <-> Game navigation
+  const hubViewRef = useRef<HubViewState>({
+    activeCategory: 'all',
+    sortMode: 'default',
+    query: '',
+    scrollTop: 0,
+  });
+
+  const handleHubViewChange = useCallback((next: HubViewState) => {
+    hubViewRef.current = next;
+  }, []);
+
   useEffect(() => {
     document.body.dataset.game = activeGame;
     if (activeGame === 'hub') {
       document.body.dataset.state = 'title';
+      document.documentElement.dataset.theme = 'dark';
+      document.title = 'Khu Vườn Vật Lý — 70 Trò Chơi Vật Lý & Arcade Offline';
       setRecords(loadAllRecords());
     } else {
       recordRecentGame(activeGame);
+      const orig = ORIGINAL_GAME_META[activeGame];
+      const pack = orig ? null : getPack30Game(activeGame);
+      const theme = orig?.theme ?? pack?.theme ?? 'dark';
+      const title = orig?.title ?? pack?.title ?? 'Trò chơi';
+      document.documentElement.dataset.theme = theme;
+      document.title = route.daily
+        ? `${title} (Thử thách ngày) · Khu Vườn Vật Lý`
+        : `${title} · Khu Vườn Vật Lý`;
     }
-  }, [activeGame]);
+  }, [activeGame, route.daily]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -233,6 +265,8 @@ export default function App() {
       onToggleMute={handleToggleMute}
       onSelectGame={handleSelectGame}
       onBackupRestored={handleBackupRestored}
+      initialViewState={hubViewRef.current}
+      onViewStateChange={handleHubViewChange}
     />
   );
 }

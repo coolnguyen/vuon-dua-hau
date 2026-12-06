@@ -117,7 +117,7 @@ export const lightningHarvesterGame: Pack30GameDef<LightningHarvesterState> = {
       s.rx = clamp(s.rx + s.vx * dt, 48, PACK_W - 48);
     } else if (input.pointerDown || input.justClicked) {
       const target = clamp(input.pointerX, 48, PACK_W - 48);
-      s.rx += (target - s.rx) * Math.min(1, dt * 15);
+      s.rx += (target - s.rx) * (1 - Math.exp(-15 * dt));
     }
 
     // Active Skill: Overload Discharge ([Space] when charge >= 50)
@@ -312,7 +312,7 @@ export const lightningHarvesterGame: Pack30GameDef<LightningHarvesterState> = {
       } else {
         const hitRod = Math.abs(b.x - s.rx) <= 44;
         const endY = hitRod ? 326 : 386;
-        drawLightningArc(ctx, b.x, 48, hitRod ? s.rx : b.x, endY, col, '#FFFFFF', 4.4, b.seed + Math.floor(s.elapsed * 30));
+        drawLightningArc(ctx, b.x, 48, hitRod ? s.rx : b.x, endY, col, '#FFFFFF', 4.4, b.seed + Math.floor(s.elapsed * 10));
         drawGlowCircle(ctx, hitRod ? s.rx : b.x, endY, 34, col, 'rgba(0,0,0,0)');
       }
     }
@@ -645,8 +645,9 @@ export const abyssalAnglerGame: Pack30GameDef<AbyssalAnglerState> = {
     }
 
     // Rising ambient bubbles
+    const bubbleSpan = PACK_W - 20;
     for (let i = 0; i < 12; i++) {
-      const bx = ((i * 53 + Math.sin(s.elapsed + i) * 14) % (PACK_W - 20)) + 10;
+      const bx = ((((i * 53 + Math.sin(s.elapsed + i) * 14) % bubbleSpan) + bubbleSpan) % bubbleSpan) + 10;
       const by = PACK_H - ((s.elapsed * (22 + (i % 4) * 8) + i * 38) % (PACK_H - 95));
       ctx.strokeStyle = 'rgba(165, 243, 252, 0.28)';
       ctx.lineWidth = 1.2;
@@ -959,9 +960,13 @@ export const runeAlchemyGame: Pack30GameDef<RuneAlchemyState> = {
     }
 
     if (!input.justClicked) return;
+    if (!Number.isFinite(input.pointerX) || !Number.isFinite(input.pointerY)) {
+      s.sel = null;
+      return;
+    }
     const c = Math.floor((input.pointerX - RA_OX) / RA_CELL);
     const r = Math.floor((input.pointerY - RA_OY) / RA_CELL);
-    if (r < 0 || r >= RA_N || c < 0 || c >= RA_N) {
+    if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r >= RA_N || c < 0 || c >= RA_N) {
       s.sel = null;
       return;
     }
@@ -1340,7 +1345,6 @@ export const railBastionGame: Pack30GameDef<RailBastionState> = {
     if (
       input.justPressed.has('Space') ||
       input.justPressed.has('ArrowLeft') ||
-      input.justPressed.has('ArrowRight') ||
       input.justPressed.has('KeyA') ||
       input.justPressed.has('KeyD')
     ) {
@@ -1349,10 +1353,16 @@ export const railBastionGame: Pack30GameDef<RailBastionState> = {
       audio.playTap(380);
     }
 
-    // Buy extra artillery car (35 scrap) via clicking depot or pressing E/Digit2
+    // Buy extra artillery car (35 scrap) via clicking depot or pressing E/ShiftLeft/ArrowRight/Digit2
     const clickedDepot =
       input.justClicked && Math.hypot(input.pointerX - RAIL_CX, input.pointerY - RAIL_CY) <= 58;
-    if ((clickedDepot || input.justPressed.has('KeyE') || input.justPressed.has('ShiftLeft')) && s.cars < 4 && s.scrap >= 35) {
+    const buyPressed =
+      clickedDepot ||
+      input.justPressed.has('KeyE') ||
+      input.justPressed.has('ShiftLeft') ||
+      input.justPressed.has('ArrowRight') ||
+      input.justPressed.has('Digit2');
+    if (buyPressed && s.cars < 4 && s.scrap >= 35) {
       s.scrap -= 35;
       s.cars += 1;
       juice.ring(RAIL_CX, RAIL_CY, '#F97316', 70);
@@ -1669,7 +1679,7 @@ export const lotusHopGame: Pack30GameDef<LotusHopState> = {
     if (s.hopAnim > 0) s.hopAnim = Math.max(0, s.hopAnim - dt * 4.2);
 
     // Smooth visual glide to active lane
-    s.vx += (LH_LANES[s.lane] - s.vx) * Math.min(1, dt * 18);
+    s.vx += (LH_LANES[s.lane] - s.vx) * (1 - Math.exp(-18 * dt));
 
     // Read lane jump input
     let pressedLane: (0 | 1 | 2) | null = null;

@@ -14,6 +14,7 @@ export class FireworksRenderer {
   }
 
   render(ctx: CanvasRenderingContext2D, world: FireworksWorld, aim: { x: number; y: number }): void {
+    ctx.save();
     // Deep festival indigo night sky
     const sky = ctx.createLinearGradient(0, 0, 0, NIGHT_HEIGHT);
     sky.addColorStop(0, '#070B1E');
@@ -26,7 +27,7 @@ export class FireworksRenderer {
     for (let i = 0; i < 24; i++) {
       const sx = (i * 73 + 29) % NIGHT_WIDTH;
       const sy = (i * 41 + 19) % 240;
-      const alpha = 0.25 + 0.35 * Math.sin(this.time * 2 + i);
+      const alpha = Math.max(0.05, 0.3 + 0.25 * Math.sin(this.time * 2 + i));
       ctx.fillStyle = `rgba(255, 248, 220, ${alpha})`;
       ctx.fillRect(sx, sy, 2, 2);
     }
@@ -165,5 +166,6 @@ export class FireworksRenderer {
     ctx.lineTo(CANNON_X - 26, CANNON_Y + 18);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
   }
 }

@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeAudioFreq, safeAudioGain, safeScaleIndex } from '../../core/audio';
 const PENTATONIC_RATIOS = [1, 1.125, 1.25, 1.5, 1.667, 2, 2.25, 2.5, 3, 3.333, 4];
 
 class SuikaSoundEngine {
@@ -22,9 +22,10 @@ class SuikaSoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    const baseFreq = Math.max(180, 420 - tier * 36);
+    const safeTier = Number.isFinite(tier) ? Math.max(0, tier) : 0;
+    const baseFreq = safeAudioFreq(Math.max(180, 420 - safeTier * 36), 300);
     osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.56, now + 0.085);
+    osc.frequency.exponentialRampToValueAtTime(safeAudioFreq(baseFreq * 0.56, 168), now + 0.085);
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.11, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
@@ -80,10 +81,11 @@ class SuikaSoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    const intensity = Math.min(1, Math.max(0.15, (speed - 80) / 420));
-    osc.frequency.setValueAtTime(175 + intensity * 65, now);
+    const safeSpeed = Number.isFinite(speed) ? speed : 100;
+    const intensity = Math.min(1, Math.max(0.15, (safeSpeed - 80) / 420));
+    osc.frequency.setValueAtTime(safeAudioFreq(175 + intensity * 65, 200), now);
     osc.frequency.exponentialRampToValueAtTime(75, now + 0.06);
-    gain.gain.setValueAtTime(0.025 + intensity * 0.07, now);
+    gain.gain.setValueAtTime(safeAudioGain(0.025 + intensity * 0.07, 0.001, 0.2), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -95,13 +97,14 @@ class SuikaSoundEngine {
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const interval = dangerRatio > 0.72 ? 0.34 : 0.56;
+    const safeRatio = Number.isFinite(dangerRatio) ? dangerRatio : 0;
+    const interval = safeRatio > 0.72 ? 0.34 : 0.56;
     if (now - this.lastDangerTickTime < interval) return;
     this.lastDangerTickTime = now;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(dangerRatio > 0.72 ? 620 : 480, now);
+    osc.frequency.setValueAtTime(safeRatio > 0.72 ? 620 : 480, now);
     gain.gain.setValueAtTime(0.045, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(gain);
@@ -114,14 +117,15 @@ class SuikaSoundEngine {
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const idx = Math.min(PENTATONIC_RATIOS.length - 1, Math.max(0, newTier));
-    const comboBoost = 1 + Math.min(combo - 1, 5) * 0.06;
-    const freq = 261.63 * PENTATONIC_RATIOS[idx] * comboBoost;
+    const idx = safeScaleIndex(newTier, PENTATONIC_RATIOS.length);
+    const safeCombo = Number.isFinite(combo) ? Math.max(1, Math.floor(combo)) : 1;
+    const comboBoost = 1 + Math.min(safeCombo - 1, 5) * 0.06;
+    const freq = safeAudioFreq(261.63 * PENTATONIC_RATIOS[idx] * comboBoost, 261.63);
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq * 0.86, now);
+    osc.frequency.setValueAtTime(safeAudioFreq(freq * 0.86, 225), now);
     osc.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(0.16, now + 0.015);

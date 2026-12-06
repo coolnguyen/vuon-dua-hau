@@ -1,4 +1,4 @@
-import { getSharedAudioContext } from '../../core/audio';
+import { getSharedAudioContext, safeAudioFreq, safeAudioGain } from '../../core/audio';
 class KoiSoundEngine {
   private muted = false;
 
@@ -18,7 +18,8 @@ class KoiSoundEngine {
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(190 + powerRatio * 140, now);
+    const ratio = Number.isFinite(powerRatio) ? Math.min(1, Math.max(0, powerRatio)) : 0.5;
+    osc.frequency.setValueAtTime(safeAudioFreq(190 + ratio * 140, 260), now);
     osc.frequency.exponentialRampToValueAtTime(95, now + 0.14);
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(0.12, now + 0.015);
@@ -36,10 +37,11 @@ class KoiSoundEngine {
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'triangle';
-    const intensity = Math.min(1, Math.max(0.2, speed / 520));
-    osc.frequency.setValueAtTime(340 + intensity * 220, now);
+    const safeSpeed = Number.isFinite(speed) ? Math.max(0, speed) : 100;
+    const intensity = Math.min(1, Math.max(0.2, safeSpeed / 520));
+    osc.frequency.setValueAtTime(safeAudioFreq(340 + intensity * 220, 420), now);
     osc.frequency.exponentialRampToValueAtTime(160, now + 0.06);
-    g.gain.setValueAtTime(0.04 + intensity * 0.1, now);
+    g.gain.setValueAtTime(safeAudioGain(0.04 + intensity * 0.1, 0.001, 0.25), now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
     osc.connect(g);
     g.connect(ctx.destination);

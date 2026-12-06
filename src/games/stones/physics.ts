@@ -259,9 +259,9 @@ export function releaseStone(world: StoneWorld): FallingStone | null {
   }
   const pos = getHangingStonePosition(world);
   const speedScale = world.calmTimer > 0 ? 0.42 : 1.0;
-  // Tangential horizontal velocity inherited from pendulum swing (scaled nicely for fun playability)
+  // Exact horizontal component of pendulum tangential velocity: dx/dt = L * cos(theta) * dtheta/dt
   const angularVel = Math.cos(world.swingPhase) * world.swingAmplitude * world.swingSpeed * speedScale;
-  const vx = angularVel * ROPE_LENGTH * 0.34;
+  const vx = angularVel * ROPE_LENGTH * Math.cos(world.swingAngle) * 0.34;
 
   const stone: FallingStone = {
     id: world.nextId++,
@@ -269,8 +269,9 @@ export function releaseStone(world: StoneWorld): FallingStone | null {
     y: pos.y,
     vx,
     vy: 58,
-    angle: world.swingAngle * 0.25,
-    omega: angularVel * 0.14,
+    // In y-down Canvas2D, x = pivotX + sin(theta)*L means positive theta swings right (CCW = negative ctx.rotate)
+    angle: -world.swingAngle * 0.25,
+    omega: -angularVel * 0.14,
     width: world.hanging.width,
     height: world.hanging.height,
     paletteIndex: world.hanging.paletteIndex,
@@ -286,21 +287,26 @@ function recomputeTowerBalance(world: StoneWorld): void {
     world.instabilityRatio = 0;
     return;
   }
-  // Compute weighted center of mass of the stack relative to pedestal center
-  let sumX = 0;
-  let sumW = 0;
-  for (let i = 0; i < world.stack.length; i++) {
-    const s = world.stack[i];
-    const weight = s.width * (1 + i * 0.12);
-    sumX += s.x * weight;
-    sumW += weight;
-  }
-  const comX = sumX / sumW;
-  const baseCenter = WORLD_WIDTH * 0.5;
-  const maxSafeDrift = PEDESTAL_WIDTH * 0.34;
-  const comRatio = Math.min(1, Math.abs(comX - baseCenter) / maxSafeDrift);
 
-  // Also check top overhang ratio relative to stone below it
+  // Exact 2D area-weighted cumulative sub-tower center-of-mass check from pedestal (k = 0) upward
+  let maxSubTowerRatio = 0;
+  let cumMassX = 0;
+  let cumMass = 0;
+  for (let k = world.stack.length - 1; k >= 0; k--) {
+    const s = world.stack[k];
+    const mass = s.width * s.height;
+    cumMassX += s.x * mass;
+    cumMass += mass;
+    const subComX = cumMassX / cumMass;
+
+    const supportCenter = k === 0 ? WORLD_WIDTH * 0.5 : world.stack[k - 1].x;
+    const supportHalfWidth = k === 0 ? PEDESTAL_WIDTH * 0.5 : world.stack[k - 1].width * 0.5;
+    const safeLimit = supportHalfWidth * (k === 0 ? 0.42 : STABILITY_OVERHANG_RATIO);
+    const ratio = Math.abs(subComX - supportCenter) / Math.max(1, safeLimit);
+    if (ratio > maxSubTowerRatio) maxSubTowerRatio = ratio;
+  }
+
+  // Also track local overhang of each stone relative to the one immediately beneath it
   let maxLocalOverhang = 0;
   for (let i = 1; i < world.stack.length; i++) {
     const cur = world.stack[i];
@@ -309,7 +315,7 @@ function recomputeTowerBalance(world: StoneWorld): void {
     if (local > maxLocalOverhang) maxLocalOverhang = local;
   }
 
-  world.instabilityRatio = Math.max(0, Math.min(1, Math.max(comRatio * 0.72, maxLocalOverhang * 0.92)));
+  world.instabilityRatio = Math.max(0, Math.min(1, Math.max(maxSubTowerRatio * 0.85, maxLocalOverhang * 0.92)));
 }
 
 function prepareNextTurn(world: StoneWorld, rng: () => number): void {
@@ -330,10 +336,14 @@ export function stepStoneWorld(
   rawDt: number,
   rng: () => number = Math.random,
 ): StoneStepResult {
-  const dt = Math.min(Math.max(rawDt, 0), MAX_DT);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), MAX_DT) : 0;
   let landed: LandEvent | null = null;
   let toppled: ToppleEvent | null = null;
   let gameOverTriggered = false;
+
+  if (dt <= 0) {
+    return { landed, toppled, gameOverTriggered };
+  }
 
   // Decay camera shake & hitstop
   world.shakeTrauma = Math.max(0, world.shakeTrauma - dt * 2.4);
@@ -350,17 +360,22 @@ export function stepStoneWorld(
   const effectiveTargetWind = world.calmTimer > 0 ? 0 : world.targetWindForce;
   world.windForce += (effectiveTargetWind - world.windForce) * (1 - Math.exp(-5.0 * dt));
 
-  // Update stacked stone squash springs & organic sway
-  world.towerSwayPhase += dt * (1.25 + world.instabilityRatio * 1.4);
+  // Update stacked stone squash springs (substepped <= 1/120s for numerical stability) & organic sway
+  const TWO_PI = Math.PI * 2;
+  world.towerSwayPhase = (world.towerSwayPhase + dt * (1.25 + world.instabilityRatio * 1.4)) % TWO_PI;
   const swayMag = Math.min(10, world.stack.length * 0.35 + world.instabilityRatio * 7.5);
   world.towerSwayOffset = Math.sin(world.towerSwayPhase) * swayMag * (world.calmTimer > 0 ? 0.3 : 1);
 
+  const springSteps = Math.max(1, Math.ceil(dt * 120));
+  const springH = dt / springSteps;
   for (let i = 0; i < world.stack.length; i++) {
     const s = world.stack[i];
     if (Math.abs(s.squash) > 0.001 || Math.abs(s.squashVel) > 0.001) {
-      const accel = -260 * s.squash - 14.5 * s.squashVel;
-      s.squashVel += accel * dt;
-      s.squash += s.squashVel * dt;
+      for (let step = 0; step < springSteps; step++) {
+        const accel = -260 * s.squash - 14.5 * s.squashVel;
+        s.squashVel += accel * springH;
+        s.squash += s.squashVel * springH;
+      }
       if (Math.abs(s.squash) < 0.001 && Math.abs(s.squashVel) < 0.01) {
         s.squash = 0;
         s.squashVel = 0;
@@ -374,9 +389,9 @@ export function stepStoneWorld(
     for (let i = 0; i < world.tumbled.length; i++) {
       const t = world.tumbled[i];
       t.life -= dt;
-      t.vy += GRAVITY * dt;
       t.x += t.vx * dt;
-      t.y += t.vy * dt;
+      t.y += t.vy * dt + 0.5 * GRAVITY * dt * dt;
+      t.vy += GRAVITY * dt;
       t.angle += t.omega * dt;
       if (t.life > 0 && t.y < GROUND_Y + 260) {
         alive.push(t);
@@ -396,17 +411,24 @@ export function stepStoneWorld(
 
   // Advance pendulum swing
   const speedScale = world.calmTimer > 0 ? 0.42 : 1.0;
-  world.swingPhase += world.swingSpeed * speedScale * dt;
+  world.swingPhase = (world.swingPhase + world.swingSpeed * speedScale * dt) % TWO_PI;
   world.swingAngle = Math.sin(world.swingPhase) * world.swingAmplitude;
 
-  // Simulate falling stone
+  // Simulate falling stone with exact Velocity Verlet & quadratic Time-of-Impact interpolation
   if (world.falling !== null) {
     const f = world.falling;
     const activeWind = world.calmTimer > 0 ? 0 : world.windForce;
+    const prevX = f.x;
+    const prevY = f.y;
+    const prevVx = f.vx;
+    const prevVy = f.vy;
+    const prevBottom = prevY + f.height * 0.5;
+
+    f.x += prevVx * dt + 0.5 * activeWind * dt * dt;
+    f.y += prevVy * dt + 0.5 * GRAVITY * dt * dt;
     f.vx += activeWind * dt;
     f.vy += GRAVITY * dt;
-    f.x += f.vx * dt;
-    f.y += f.vy * dt;
+    f.omega *= Math.exp(-6.0 * dt);
     f.angle *= Math.exp(-7.5 * dt);
     f.angle += f.omega * dt;
 
@@ -414,14 +436,24 @@ export function stepStoneWorld(
     const bottomY = f.y + f.height * 0.5;
 
     if (bottomY >= support.topY) {
-      const dx = f.x - support.x;
+      // Exact quadratic TOI: 0.5*g*t^2 + prevVy*t + (prevBottom - support.topY) = 0
+      const gap = support.topY - prevBottom;
+      let tHit = dt;
+      if (gap <= 0) {
+        tHit = 0;
+      } else {
+        const disc = prevVy * prevVy + 2 * GRAVITY * gap;
+        tHit = Math.max(0, Math.min(dt, (-prevVy + Math.sqrt(Math.max(0, disc))) / GRAVITY));
+      }
+      const impactX = prevX + prevVx * tHit + 0.5 * activeWind * tHit * tHit;
+      const dx = impactX - support.x;
       const absDx = Math.abs(dx);
       const maxStableOffset = support.halfWidth * STABILITY_OVERHANG_RATIO;
 
       if (absDx <= maxStableOffset) {
         // Successful landing!
         const isPerfect = absDx <= PERFECT_TOLERANCE_PX;
-        const settledX = isPerfect ? support.x : f.x;
+        const settledX = isPerfect ? support.x : impactX;
         const settledY = support.topY - f.height * 0.5;
         const torqueTilt = isPerfect ? 0 : (dx / maxStableOffset) * 0.045;
 
@@ -499,6 +531,7 @@ export function stepStoneWorld(
         const dir = dx >= 0 ? 1 : -1;
         const tumbleStone: TumbledStone = {
           ...f,
+          x: impactX,
           y: support.topY - f.height * 0.5,
           vx: dir * (hitEdge ? 145 : 70) + f.vx * 0.4,
           vy: hitEdge ? -130 : Math.max(80, f.vy * 0.5),
@@ -512,7 +545,7 @@ export function stepStoneWorld(
         world.shakeTrauma = Math.min(1, world.shakeTrauma + 0.55);
 
         toppled = {
-          x: f.x,
+          x: impactX,
           y: support.topY,
           reason: hitEdge ? 'overhang' : 'miss',
           livesRemaining: world.lives,

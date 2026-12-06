@@ -34,15 +34,20 @@ export function loadSuikaRecord(): SuikaRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveSuikaRecord(update: Partial<SuikaRecord>): SuikaRecord {
   const current = loadSuikaRecord();
   const next: SuikaRecord = {
-    bestScore: Math.max(current.bestScore, update.bestScore ?? 0),
-    bestTier: Math.max(current.bestTier, update.bestTier ?? 0),
-    gamesPlayed: Math.max(current.gamesPlayed, update.gamesPlayed ?? current.gamesPlayed),
+    bestScore: Math.max(current.bestScore, sanitizeNonNegInt(update.bestScore, 0)),
+    bestTier: Math.min(10, Math.max(current.bestTier, sanitizeNonNegInt(update.bestTier, 0))),
+    gamesPlayed: Math.max(
+      current.gamesPlayed,
+      sanitizeNonNegInt(update.gamesPlayed, current.gamesPlayed),
+    ),
     watermelonsCreated: Math.max(
       current.watermelonsCreated,
-      update.watermelonsCreated ?? current.watermelonsCreated,
+      sanitizeNonNegInt(update.watermelonsCreated, current.watermelonsCreated),
     ),
   };
   memoryRecord = next;

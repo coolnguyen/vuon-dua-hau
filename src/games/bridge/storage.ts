@@ -19,11 +19,13 @@ export function loadBridgeRecord(): BridgeRecord {
   }
 }
 
+import { sanitizeNonNegInt } from '../../core/storage';
+
 export function saveBridgeRecord(next: BridgeRecord): BridgeRecord {
   const cur = loadBridgeRecord();
   const merged: BridgeRecord = {
-    bestScore: Math.max(cur.bestScore, Math.floor(next.bestScore)),
-    bestCombo: Math.max(cur.bestCombo, Math.floor(next.bestCombo)),
+    bestScore: Math.max(cur.bestScore, sanitizeNonNegInt(next.bestScore, 0)),
+    bestCombo: Math.max(cur.bestCombo, sanitizeNonNegInt(next.bestCombo, 0)),
   };
   try {
     window.localStorage.setItem(KEY, JSON.stringify(merged));

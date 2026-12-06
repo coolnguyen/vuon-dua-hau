@@ -28,10 +28,16 @@ export function stepGliderLift(
   thermalBoost: number,
   dt: number,
 ): { vy: number; speedBonus: number } {
+  const safeVy = Number.isFinite(vy) ? Math.max(-240, Math.min(260, vy)) : 0;
+  const speedBonus = pitchUp ? -18 : 34;
+  if (!Number.isFinite(dt) || dt <= 0) {
+    return { vy: safeVy, speedBonus };
+  }
+  const safeDt = Math.min(dt, 0.2);
+  const safeBoost = Number.isFinite(thermalBoost) ? thermalBoost : 0;
   const gravity = 285;
   const lift = pitchUp ? -520 : 0;
-  const nextVy = Math.max(-240, Math.min(260, vy + (gravity + lift - thermalBoost) * dt));
-  const speedBonus = pitchUp ? -18 : 34;
+  const nextVy = Math.max(-240, Math.min(260, safeVy + (gravity + lift - safeBoost) * safeDt));
   return { vy: nextVy, speedBonus };
 }
 
@@ -129,9 +135,9 @@ export const phoExpressGame: Pack30GameDef<PhoState> = {
       o.patience -= dt;
       if (o.patience <= 0) {
         s.orders.splice(i, 1);
-        s.lives--;
+        s.lives = Math.max(0, s.lives - 1);
         s.combo = 0;
-        s.bowl = [];
+        if (i === 0) s.bowl = [];
         juice.addShake(10);
         juice.addFlash('#EF4444', 0.22);
         juice.popup(PACK_W / 2, 120, 'KHÁCH BỎ ĐI! -1 Mạng', '#DC2626');
@@ -236,7 +242,7 @@ export const phoExpressGame: Pack30GameDef<PhoState> = {
         isActive ? '#D97706' : '#CBB392',
       );
       ctx.fillStyle = '#2B1B0F';
-      ctx.font = '800 13px Inter, sans-serif';
+      ctx.font = '800 13px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(o.name, ox + 79, 46);
 
@@ -254,7 +260,7 @@ export const phoExpressGame: Pack30GameDef<PhoState> = {
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = done ? '#FFF' : PHO_STATIONS[ing].text;
-        ctx.font = '800 11px Inter, sans-serif';
+        ctx.font = '800 11px Plus Jakarta Sans, system-ui, sans-serif';
         ctx.fillText(done ? 'OK' : `${ing + 1}`, bx, 80);
       }
 
@@ -300,7 +306,7 @@ export const phoExpressGame: Pack30GameDef<PhoState> = {
 
     // Boiling Broth Simmer Bar cleanly below the bowl
     ctx.fillStyle = '#7A5E47';
-    ctx.font = '700 10px Inter, sans-serif';
+    ctx.font = '700 10px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('ĐỘ SÔI NƯỚC DÙNG (VÙNG VÀNG x2)', PACK_W / 2, 294);
     const barX = 140;
@@ -342,7 +348,7 @@ export const phoExpressGame: Pack30GameDef<PhoState> = {
         ctx.stroke();
       }
       ctx.fillStyle = st.text;
-      ctx.font = '800 12px Inter, sans-serif';
+      ctx.font = '800 12px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`[${i + 1}]`, sx, sy - 8);
       ctx.fillText(st.name, sx, sy + 14);
@@ -462,8 +468,11 @@ export const origamiGliderGame: Pack30GameDef<GliderState> = {
           return;
         }
       } else {
+        const hitTop = s.py < 24;
         s.py = Math.max(24, Math.min(PACK_H - 28, s.py));
-        s.vy *= -0.4;
+        if ((hitTop && s.vy < 0) || (!hitTop && s.vy > 0)) {
+          s.vy = Math.abs(s.vy) > 20 ? -s.vy * 0.4 : 0;
+        }
       }
     }
 
@@ -508,7 +517,7 @@ export const origamiGliderGame: Pack30GameDef<GliderState> = {
         const topEdge = ob.gapY - ob.gapH / 2;
         const botEdge = ob.gapY + ob.gapH / 2;
         if (s.py - 11 < topEdge || s.py + 11 > botEdge) {
-          s.lives--;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           s.invuln = 1.1;
           juice.addShake(11);
@@ -582,7 +591,7 @@ export const origamiGliderGame: Pack30GameDef<GliderState> = {
     }
 
     // Handcrafted Origami Crane
-    const blink = s.invuln > 0 && Math.floor(s.elapsed * 16) % 2 === 0;
+    const blink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     if (!blink) {
       const flap = Math.sin(s.elapsed * 14) * 5;
       ctx.save();
@@ -680,7 +689,7 @@ export const starConstellationGame: Pack30GameDef<ConstellationState> = {
   difficulty: 'Vừa',
   rule5s: 'Nối lần lượt các ngôi sao được đánh số 1 → 2 → 3... trước khi bình minh ló dạng!',
   twist: 'Đừng chạm nhầm sao nhiễu không số — nối liền mạch cả chòm sao sẽ kích hoạt Vòng Thiên Văn + thời gian!',
-  controlsPc: 'Click lần lượt ngôi sao theo số thứ tự · hoặc Space chọn sao kế tiếp gần con trỏ',
+  controlsPc: 'Click lần lượt ngôi sao theo số thứ tự · hoặc Space chọn sao gần con trỏ',
   controlsMobile: 'Chạm trực tiếp vào từng ngôi sao theo thứ tự 1 → N',
   theme: 'dark',
   bgHex: '#060C1D',
@@ -721,9 +730,9 @@ export const starConstellationGame: Pack30GameDef<ConstellationState> = {
       return;
     }
 
-    if (input.justClicked) {
+    if (input.justClicked || input.justPressed.has('Space') || input.justPressed.has('Enter')) {
       let clicked: StarNode | null = null;
-      let bestD = 34;
+      let bestD = input.justClicked ? 34 : 72;
       for (const st of s.stars) {
         const d = Math.hypot(input.pointerX - st.x, input.pointerY - st.y);
         if (d < bestD) {
@@ -758,7 +767,7 @@ export const starConstellationGame: Pack30GameDef<ConstellationState> = {
             audio.playFanfare();
           }
         } else if (clicked.order === 0 || clicked.order > s.nextOrder) {
-          s.lives--;
+          s.lives = Math.max(0, s.lives - 1);
           s.combo = 0;
           juice.addShake(9);
           juice.addFlash('#EF4444', 0.22);
@@ -795,7 +804,7 @@ export const starConstellationGame: Pack30GameDef<ConstellationState> = {
       'rgba(255,255,255,0.12)',
     );
     ctx.fillStyle = '#BAE6FD';
-    ctx.font = '700 11px Inter, sans-serif';
+    ctx.font = '700 11px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`CHÒM SAO #${s.stage} · CẦN NỐI SAO SỐ ${s.nextOrder}/${s.totalOrder}`, PACK_W / 2, 48);
 
@@ -838,7 +847,7 @@ export const starConstellationGame: Pack30GameDef<ConstellationState> = {
 
       if (!isDecoy) {
         ctx.fillStyle = '#060C1D';
-        ctx.font = '900 12px Inter, sans-serif';
+        ctx.font = '900 12px Plus Jakarta Sans, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(`${st.order}`, st.x, st.y + 4);
       }
@@ -1043,7 +1052,7 @@ export const bonsaiTrimGame: Pack30GameDef<BonsaiState> = {
       'rgba(26, 46, 26, 0.14)',
     );
     ctx.fillStyle = '#1A2E1A';
-    ctx.font = '700 11px Inter, sans-serif';
+    ctx.font = '700 11px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`SỨC SỐNG BONSAI: ${Math.round(s.vitality)}%`, PACK_W / 2, 54);
 
@@ -1139,7 +1148,7 @@ export const bonsaiTrimGame: Pack30GameDef<BonsaiState> = {
 
       // Hotkey tag
       ctx.fillStyle = '#14532D';
-      ctx.font = '800 11px Inter, sans-serif';
+      ctx.font = '800 11px Plus Jakarta Sans, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`[${i + 1}]`, bx, by + 40);
     }
@@ -1179,6 +1188,7 @@ interface PhoenixState extends Pack30BaseState {
   items: VolcanoShard[];
   spawnTimer: number;
   altitude: number;
+  scoreAccum?: number;
   nextId: number;
 }
 
@@ -1220,6 +1230,7 @@ export const phoenixAscentGame: Pack30GameDef<PhoenixState> = {
       items: [],
       spawnTimer: 0.4,
       altitude: 0,
+      scoreAccum: 0,
       nextId: 1,
     };
   },
@@ -1228,10 +1239,15 @@ export const phoenixAscentGame: Pack30GameDef<PhoenixState> = {
     s.invuln = Math.max(0, s.invuln - dt);
     if (s.novaRing > 0) s.novaRing = Math.max(0, s.novaRing - dt * 2.2);
 
-    // Continuous ascent & inner flame burn
+    // Continuous ascent & inner flame burn (fractional accumulator for FPS invariance)
     const climbSpeed = 140 + Math.min(140, s.elapsed * 2.6);
     s.altitude += climbSpeed * dt * 0.1;
-    s.score += Math.round(dt * 12);
+    s.scoreAccum = (s.scoreAccum ?? 0) + dt * 12;
+    const wholePts = Math.floor(s.scoreAccum);
+    if (wholePts > 0) {
+      s.score += wholePts;
+      s.scoreAccum -= wholePts;
+    }
     s.flame -= (4.8 + Math.min(4.2, s.elapsed * 0.08)) * dt;
     if (s.flame <= 0) {
       s.flame = 0;
@@ -1253,7 +1269,14 @@ export const phoenixAscentGame: Pack30GameDef<PhoenixState> = {
       s.vx += Math.max(-1, Math.min(1, dx / 42)) * 1200 * dt;
     }
     s.vx *= Math.pow(0.84, dt * 60);
-    s.px = Math.max(40, Math.min(PACK_W - 40, s.px + s.vx * dt));
+    s.px += s.vx * dt;
+    if (s.px < 40) {
+      s.px = 40;
+      if (s.vx < 0) s.vx = 0;
+    } else if (s.px > PACK_W - 40) {
+      s.px = PACK_W - 40;
+      if (s.vx > 0) s.vx = 0;
+    }
 
     // Rebirth Nova burst
     if ((input.justPressed.has('Space') || input.justClicked) && s.flame >= 50) {
@@ -1315,7 +1338,7 @@ export const phoenixAscentGame: Pack30GameDef<PhoenixState> = {
       }
       if (it.kind === 'basalt' && d < it.r + 16 && s.invuln <= 0) {
         s.items.splice(i, 1);
-        s.lives--;
+        s.lives = Math.max(0, s.lives - 1);
         s.flame = Math.max(8, s.flame - 16);
         s.combo = 0;
         s.invuln = 1.05;
@@ -1388,7 +1411,7 @@ export const phoenixAscentGame: Pack30GameDef<PhoenixState> = {
 
     // Golden Phoenix Player
     const py = 342;
-    const blink = s.invuln > 0 && Math.floor(s.elapsed * 16) % 2 === 0;
+    const blink = s.invuln > 0 && Math.sin(s.elapsed * Math.PI * 5) > 0;
     if (!blink) {
       drawGlowCircle(ctx, s.px, py, 44, 'rgba(249, 115, 22, 0.4)', 'rgba(249, 115, 22, 0)');
       drawFlame(ctx, s.px, py + 24, 15, s.elapsed * 1.4);
@@ -1432,7 +1455,7 @@ export const phoenixAscentGame: Pack30GameDef<PhoenixState> = {
       'rgba(255,255,255,0.14)',
     );
     ctx.fillStyle = '#FDE68A';
-    ctx.font = '700 11px Inter, sans-serif';
+    ctx.font = '700 11px Plus Jakarta Sans, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
       s.flame >= 50 ? 'HỎA VŨ SẴN SÀNG [SPACE / CLICK]' : `NGỌN LỬA TÁI SINH: ${Math.round(s.flame)}%`,

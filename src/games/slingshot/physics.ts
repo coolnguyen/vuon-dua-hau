@@ -21,6 +21,7 @@ export interface FortBlock {
   hp: number;
   maxHp: number;
   destroyed: boolean;
+  hitCooldown?: number;
 }
 
 export interface Projectile {
@@ -69,7 +70,8 @@ export interface SlingshotWorld {
 }
 
 function buildStageBlocks(stage: number): FortBlock[] {
-  const layoutIndex = ((stage - 1) % 4) + 1;
+  const safeStage = Number.isFinite(stage) ? Math.max(1, Math.floor(stage)) : 1;
+  const layoutIndex = ((((safeStage - 1) % 4) + 4) % 4) + 1;
   let id = 1;
   const make = (kind: BlockKind, x: number, bottomY: number, w: number, h: number): FortBlock => {
     const hp = kind === 'jar' ? 1 : kind === 'wood' ? 2 : 3;
@@ -85,6 +87,7 @@ function buildStageBlocks(stage: number): FortBlock[] {
       hp,
       maxHp: hp,
       destroyed: false,
+      hitCooldown: 0,
     };
   };
 
@@ -145,13 +148,15 @@ function buildStageBlocks(stage: number): FortBlock[] {
 }
 
 export function createSlingshotWorld(stage = 1, score = 0): SlingshotWorld {
+  const safeStage = Number.isFinite(stage) ? Math.max(1, Math.floor(stage)) : 1;
+  const safeScore = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
   return {
-    stage,
-    score,
-    shotsLeft: 3 + (stage >= 3 ? 1 : 0),
+    stage: safeStage,
+    score: safeScore,
+    shotsLeft: 3 + (safeStage >= 3 ? 1 : 0),
     heavyCharges: 1,
     heavySelected: false,
-    blocks: buildStageBlocks(stage),
+    blocks: buildStageBlocks(safeStage),
     projectile: null,
     particles: [],
     phase: 'aiming',
@@ -173,18 +178,22 @@ export function toggleHeavyAmmo(world: SlingshotWorld): boolean {
 }
 
 export function computeLaunchVelocity(angle: number, power: number): { vx: number; vy: number } {
-  const clamped = Math.max(0.22, Math.min(1, power));
+  const safeAngle = Number.isFinite(angle) ? angle : -0.58;
+  const safePower = Number.isFinite(power) ? power : 0.5;
+  const clamped = Math.max(0.22, Math.min(1, safePower));
   const speed = clamped * MAX_PULL * LAUNCH_SCALE;
   return {
-    vx: Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
+    vx: Math.cos(safeAngle) * speed,
+    vy: Math.sin(safeAngle) * speed,
   };
 }
 
 export function computeTrajectoryPreview(angle: number, power: number, steps = 12): Array<{ x: number; y: number }> {
+  if (!Number.isFinite(angle) || !Number.isFinite(power)) return [];
+  const safeSteps = Number.isFinite(steps) ? Math.max(0, Math.min(120, Math.floor(steps))) : 12;
   const { vx, vy } = computeLaunchVelocity(angle, power);
   const pts: Array<{ x: number; y: number }> = [];
-  for (let i = 1; i <= steps; i++) {
+  for (let i = 1; i <= safeSteps; i++) {
     const t = i * 0.065;
     const x = SLING_X + vx * t;
     const y = SLING_Y + vy * t + 0.5 * GRAVITY * t * t;
@@ -196,6 +205,7 @@ export function computeTrajectoryPreview(angle: number, power: number, steps = 1
 
 export function launchStone(world: SlingshotWorld, angle: number, power: number): boolean {
   if (world.phase !== 'aiming' || world.shotsLeft <= 0) return false;
+  if (!Number.isFinite(angle) || !Number.isFinite(power)) return false;
   const heavy = world.heavySelected && world.heavyCharges > 0;
   if (heavy) {
     world.heavyCharges -= 1;
@@ -240,41 +250,61 @@ function spawnShards(world: SlingshotWorld, x: number, y: number, kind: BlockKin
 }
 
 export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): SlingshotEvents {
-  const dt = Math.min(Math.max(rawDt, 0), 0.033);
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
   const ev: SlingshotEvents = { impacts: [], jarBroken: 0, stageCleared: false, gameOver: false };
+  if (dt <= 0) return ev;
 
   // Update shard particles
+  const shardRollDrag = Math.exp(-6.0 * dt);
   world.particles = world.particles.filter((p) => {
     p.life -= dt;
     if (p.life <= 0) return false;
-    p.vy += GRAVITY * 0.7 * dt;
     p.x += p.vx * dt;
-    p.y += p.vy * dt;
+    p.y += p.vy * dt + 0.35 * GRAVITY * dt * dt;
+    p.vy += GRAVITY * 0.7 * dt;
     if (p.y > GROUND_Y) {
       p.y = GROUND_Y;
-      p.vy *= -0.35;
-      p.vx *= 0.75;
+      if (p.vy > 28) {
+        p.vy *= -0.35;
+        p.vx *= 0.85;
+      } else {
+        p.vy = 0;
+        p.vx *= shardRollDrag;
+      }
     }
     return true;
   });
 
   if (world.phase === 'gameover') return ev;
 
-  // Step projectile with 4 substeps so high-speed stones never tunnel through 16px-18px pillars
+  // Step projectile with Velocity Verlet & dynamic substeps so stones never tunnel through 16px-18px pillars
   const proj = world.projectile;
   if (proj && proj.active) {
-    const projSubsteps = 4;
+    const projSubsteps = Math.max(4, Math.ceil(dt / (1 / 240)));
     const sdt = dt / projSubsteps;
-    for (let s = 0; s < projSubsteps && proj.active; s++) {
-      proj.vy += GRAVITY * sdt;
-      proj.x += proj.vx * sdt;
-      proj.y += proj.vy * sdt;
+    const rollDrag = Math.exp(-5.5 * sdt);
 
-      // Ground bounce
+    for (let s = 0; s < projSubsteps && proj.active; s++) {
+      for (const b of world.blocks) {
+        if (b.hitCooldown && b.hitCooldown > 0) {
+          b.hitCooldown = Math.max(0, b.hitCooldown - sdt);
+        }
+      }
+
+      proj.x += proj.vx * sdt;
+      proj.y += proj.vy * sdt + 0.5 * GRAVITY * sdt * sdt;
+      proj.vy += GRAVITY * sdt;
+
+      // Ground bounce / rolling friction
       if (proj.y + proj.radius > GROUND_Y) {
         proj.y = GROUND_Y - proj.radius;
-        proj.vy = -proj.vy * 0.44;
-        proj.vx *= 0.76;
+        if (proj.vy > 32) {
+          proj.vy = -proj.vy * 0.44;
+          proj.vx *= 0.82;
+        } else {
+          proj.vy = 0;
+          proj.vx *= rollDrag;
+        }
       }
 
       // Collide projectile with blocks
@@ -286,12 +316,43 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
         const dy = proj.y - cy;
         const dist = Math.hypot(dx, dy);
         if (dist < proj.radius) {
+          let nx: number;
+          let ny: number;
+          let pushDist: number;
+          if (dist > 0.001) {
+            nx = dx / dist;
+            ny = dy / dist;
+            pushDist = proj.radius - dist + 0.5;
+          } else {
+            // Projectile center is embedded inside block AABB: compute shallowest MTV ejection axis
+            const dLeft = proj.x - b.x;
+            const dRight = b.x + b.w - proj.x;
+            const dTop = proj.y - b.y;
+            const dBottom = b.y + b.h - proj.y;
+            const minEdge = Math.min(dLeft, dRight, dTop, dBottom);
+            if (minEdge === dLeft) {
+              nx = -1; ny = 0; pushDist = dLeft + proj.radius + 0.5;
+            } else if (minEdge === dRight) {
+              nx = 1; ny = 0; pushDist = dRight + proj.radius + 0.5;
+            } else if (minEdge === dTop) {
+              nx = 0; ny = -1; pushDist = dTop + proj.radius + 0.5;
+            } else {
+              nx = 0; ny = 1; pushDist = dBottom + proj.radius + 0.5;
+            }
+          }
+
+          const vn = proj.vx * nx + proj.vy * ny;
           const speed = Math.hypot(proj.vx, proj.vy);
-          const dmg = proj.heavy ? 2.4 : speed > 280 ? 1.5 : 1;
-          b.hp -= dmg;
-          b.vx += proj.vx * (proj.heavy ? 0.48 : 0.3);
-          b.vy += proj.vy * 0.14;
-          ev.impacts.push(b.kind);
+          const canDamage = (!b.hitCooldown || b.hitCooldown <= 0) && (vn < -12 || speed > 55);
+
+          if (canDamage) {
+            const dmg = proj.heavy ? 2.4 : speed > 280 ? 1.5 : 1;
+            b.hp -= dmg;
+            b.hitCooldown = 0.08;
+            b.vx += proj.vx * (proj.heavy ? 0.48 : 0.3);
+            b.vy += proj.vy * 0.14;
+            ev.impacts.push(b.kind);
+          }
 
           if (b.hp <= 0) {
             b.destroyed = true;
@@ -306,11 +367,8 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
             proj.vx *= damp;
             proj.vy *= damp;
           } else {
-            const nx = dist > 0.001 ? dx / dist : -1;
-            const ny = dist > 0.001 ? dy / dist : 0;
-            proj.x += nx * (proj.radius - dist + 0.5);
-            proj.y += ny * (proj.radius - dist + 0.5);
-            const vn = proj.vx * nx + proj.vy * ny;
+            proj.x += nx * pushDist;
+            proj.y += ny * pushDist;
             if (vn < 0) {
               proj.vx -= 1.45 * vn * nx;
               proj.vy -= 1.45 * vn * ny;
@@ -343,6 +401,9 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
   let anyBlockMoving = false;
   const activeBlocks = world.blocks.filter((b) => !b.destroyed).sort((a, b) => b.y + b.h - (a.y + a.h));
   for (const b of activeBlocks) {
+    if (b.hitCooldown && b.hitCooldown > 0) {
+      b.hitCooldown = Math.max(0, b.hitCooldown - dt);
+    }
     b.vx *= Math.exp(-4.5 * dt);
     b.x += b.vx * dt;
     b.x = Math.max(190, Math.min(COURT_WIDTH - b.w - 10, b.x));
@@ -363,8 +424,8 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
       const aCenter = a.x + a.w * 0.5;
       const bCenter = b.x + b.w * 0.5;
       const dir = aCenter <= bCenter ? 1 : -1;
-      a.x -= dir * horizOverlap * 0.5;
-      b.x += dir * horizOverlap * 0.5;
+      a.x = Math.max(190, Math.min(COURT_WIDTH - a.w - 10, a.x - dir * horizOverlap * 0.5));
+      b.x = Math.max(190, Math.min(COURT_WIDTH - b.w - 10, b.x + dir * horizOverlap * 0.5));
 
       const relVx = (a.vx - b.vx) * dir;
       if (relVx > 8) {
@@ -399,6 +460,7 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
               }
             }
           }
+          if (a.destroyed) break;
         }
       }
     }
@@ -406,13 +468,14 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
 
   for (const b of activeBlocks) {
     if (b.destroyed) continue;
-    // Find highest support below b
+    const prevBottom = b.y + b.h;
+    // Find highest support at or below prevBottom (swept support prevents tunneling through 14px beams)
     let supportY = GROUND_Y;
     let supportBlock: FortBlock | null = null;
     for (const other of activeBlocks) {
       if (other.id === b.id || other.destroyed) continue;
       const horizOverlap = Math.min(b.x + b.w, other.x + other.w) - Math.max(b.x, other.x);
-      if (horizOverlap > 6 && other.y >= b.y + b.h - 10) {
+      if (horizOverlap > 6 && other.y >= prevBottom - 4) {
         if (other.y < supportY) {
           supportY = other.y;
           supportBlock = other;
@@ -420,11 +483,12 @@ export function stepSlingshotWorld(world: SlingshotWorld, rawDt: number): Slings
       }
     }
 
-    if (b.y + b.h < supportY - 0.5 || b.vy < 0) {
+    if (prevBottom < supportY - 0.5 || b.vy < 0) {
+      b.y += b.vy * dt + 0.5 * GRAVITY * dt * dt;
       b.vy += GRAVITY * dt;
-      b.y += b.vy * dt;
       anyBlockMoving = true;
-      if (b.y + b.h >= supportY) {
+      const nextBottom = b.y + b.h;
+      if (nextBottom >= supportY) {
         const impactVy = b.vy;
         b.y = supportY - b.h;
         b.vy = 0;
