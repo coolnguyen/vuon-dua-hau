@@ -287,3 +287,59 @@ export function evaluateRunOutcome(score: number, prevBest: number): RunOutcome 
 export function countMedals(bestScores: Record<string, number>): number {
   return Object.values(bestScores).filter((s) => getMedalTier(s) !== 'none').length;
 }
+
+
+export const ARCADE_COLLECTION_VERSION = '2.1.0';
+
+export interface ArcadeMasteryBreakdown {
+  readonly version: string;
+  readonly totalGames: number;
+  readonly medaledCount: number;
+  readonly goldOrHigherCount: number;
+  readonly diamondCount: number;
+  readonly completionPercent: number;
+  readonly nextClosestGameId: string | null;
+  readonly nextClosestPointsNeeded: number | null;
+}
+
+export function computeArcadeMasterySummary(
+  entries: ReadonlyArray<{ readonly id: string; readonly bestScore: number }>,
+): ArcadeMasteryBreakdown {
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const totalGames = safeEntries.length;
+  let medaledCount = 0;
+  let goldOrHigherCount = 0;
+  let diamondCount = 0;
+  let nextClosestGameId: string | null = null;
+  let nextClosestPointsNeeded: number | null = null;
+
+  for (const item of safeEntries) {
+    const score = Number.isFinite(item.bestScore) && item.bestScore > 0 ? Math.floor(item.bestScore) : 0;
+    const tier = getMedalTier(score);
+    if (tier !== 'none') medaledCount += 1;
+    if (tier === 'gold' || tier === 'diamond') goldOrHigherCount += 1;
+    if (tier === 'diamond') diamondCount += 1;
+
+    const nextInfo = getNextMedalInfo(score);
+    if (nextInfo && nextInfo.remaining > 0) {
+      if (nextClosestPointsNeeded === null || nextInfo.remaining < nextClosestPointsNeeded) {
+        nextClosestPointsNeeded = nextInfo.remaining;
+        nextClosestGameId = item.id;
+      }
+    }
+  }
+
+  const completionPercent =
+    totalGames > 0 ? Math.round((medaledCount / totalGames) * 1000) / 10 : 0;
+
+  return {
+    version: ARCADE_COLLECTION_VERSION,
+    totalGames,
+    medaledCount,
+    goldOrHigherCount,
+    diamondCount,
+    completionPercent,
+    nextClosestGameId,
+    nextClosestPointsNeeded,
+  };
+}

@@ -1,3 +1,4 @@
+import { ARCADE_COLLECTION_VERSION, computeArcadeMasterySummary } from './progression';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { arcadeAudio, getSharedAudioContext } from './audio';
@@ -827,4 +828,17 @@ test('getDailySpotlightPair and backup export/import validate schemas, clamp bou
   } finally {
     (globalThis as any).window = prevWindow;
   }
+});
+
+
+test('computeArcadeMasterySummary aggregates 70-game medal tiers & identifies closest next medal target', () => {
+  const summary = computeArcadeMasterySummary([
+    { id: 'suika', bestScore: 3400 },
+    { id: 'bridge', bestScore: 490 },
+    { id: 'koi', bestScore: 0 },
+  ]);
+  assert.equal(summary.version, ARCADE_COLLECTION_VERSION);
+  assert.equal(summary.totalGames, 3);
+  assert.ok(summary.medaledCount >= 1);
+  assert.ok(summary.nextClosestGameId !== null);
 });

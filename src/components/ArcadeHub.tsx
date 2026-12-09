@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { getDailySpotlightPair, type BackupImportResult } from '../core/backup';
-import { ensureReadableTextHex, getContrastTextHex, getMedalTier, MEDAL_META_MAP } from '../core/progression';
+import { ARCADE_COLLECTION_VERSION, computeArcadeMasterySummary, ensureReadableTextHex, getContrastTextHex, getMedalTier, MEDAL_META_MAP } from '../core/progression';
 import { getDailyDateKey } from '../core/rng';
 import {
   loadFavoriteGames,
@@ -602,6 +602,45 @@ export function ArcadeHub({
   };
 
   const totalGameCount = originalCards.length + PACK30_GAMES.length;
+  const masterySummary = useMemo(
+    () =>
+      computeArcadeMasterySummary([
+        ...originalCards.map((c) => ({ id: c.id, bestScore: c.bestScore })),
+        ...PACK30_GAMES.map((g) => ({ id: g.id, bestScore: records.pack30[g.id]?.bestScore ?? 0 })),
+      ]),
+    [originalCards, records.pack30],
+  );
+
+  useEffect(() => {
+    const onHubKeyDown = (ev: globalThis.KeyboardEvent) => {
+      if (guideOpen) return;
+      const target = ev.target as HTMLElement | null;
+      const inInput =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
+      if (ev.key === '/' && !inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (ev.key === 'Escape' && (query || activeCategory !== 'all')) {
+        ev.preventDefault();
+        setQuery('');
+        setActiveCategory('all');
+        searchInputRef.current?.blur();
+        return;
+      }
+      if ((ev.key === 'r' || ev.key === 'R') && !inInput && !ev.ctrlKey && !ev.metaKey) {
+        ev.preventDefault();
+        handleLaunchRandom();
+      }
+    };
+    window.addEventListener('keydown', onHubKeyDown);
+    return () => window.removeEventListener('keydown', onHubKeyDown);
+  });
 
   const filterTabs: { id: HubCategoryFilter; label: string; count: number }[] = [
     { id: 'all', label: 'Tất cả', count: totalGameCount },
@@ -621,9 +660,14 @@ export function ArcadeHub({
       {/* Header */}
       <header className="w-full max-w-[1380px] mx-auto flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
-          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-[#F6F1E5] tracking-tight leading-tight">
-            Khu Vườn Vật Lý · {totalGameCount} Trò Chơi Offline
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-display text-xl sm:text-3xl font-extrabold text-[#F6F1E5] tracking-tight leading-tight">
+              Khu Vườn Vật Lý · {totalGameCount} Trò Chơi Offline
+            </h1>
+            <span className="px-2 py-0.5 rounded-md bg-[#162B3A] border border-[#32546B] text-[11px] font-mono font-semibold text-[#F5C562] tabular-nums">
+              v{ARCADE_COLLECTION_VERSION} · {masterySummary.goldOrHigherCount} Vàng+
+            </span>
+          </div>
           <p className="text-xs sm:text-sm font-medium text-[#A8C0D0] mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
             <span>
               Đã chơi <strong className="text-[#F6F1E5]">{progressSummary.playedCount}</strong>/

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -152,7 +152,7 @@ export function GuideModal({
     });
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -168,7 +168,7 @@ export function GuideModal({
     e.target.value = '';
   };
 
-  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
       e.preventDefault();
       const next: GuideTab =

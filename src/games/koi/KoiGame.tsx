@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LayoutGrid, Pause, RotateCcw, Trophy, Volume2, VolumeX, Waves } from 'lucide-react';
 import { SimpleStatusModal } from '../../components/SimpleStatusModal';
