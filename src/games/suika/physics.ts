@@ -14,9 +14,7 @@ import {
   FRUITS,
   GRAVITY,
   INITIAL_SHAKE_CHARGES,
-  JELLY_DAMPING,
-  JELLY_MAX_DEFORM,
-  JELLY_STIFFNESS,
+  ROLLING_DAMPING,
   MAX_DT,
   MAX_SHAKE_CHARGES,
   MAX_SPAWN_TIER,
@@ -36,6 +34,9 @@ import {
   WATERMELON_DOUBLE_BONUS,
   WORLD_WIDTH,
 } from './constants';
+import { advanceJelly, injectJellyImpulse } from './jelly';
+
+export { injectJellyImpulse };
 
 export interface FruitBody {
   id: number;
@@ -55,6 +56,9 @@ export interface FruitBody {
   squash: number;
   squashVel: number;
   squashAngle: number;
+  shear: number;
+  shearVel: number;
+  reboundSpeed: number;
   blinkTimer: number;
   isBlinking: boolean;
   flashTimer: number;
@@ -165,14 +169,10 @@ export function clampAimX(x: number, tier: number): number {
   return Math.max(minX, Math.min(maxX, x));
 }
 
-export function injectJellyImpulse(
-  body: FruitBody,
-  impulseVel: number,
-  normalAngle: number,
-): void {
-  if (!Number.isFinite(impulseVel) || !Number.isFinite(normalAngle)) return;
-  body.squashAngle = normalAngle;
-  body.squashVel = Math.max(-7.5, Math.min(7.5, body.squashVel + impulseVel));
+// Soft fruit dissipates more energy at low speeds and at larger sizes.
+function restitution(speed: number, radius: number, surface: number): number {
+  const ramp = Math.min(1, Math.max(0, (speed - RESTITUTION_SPEED_THRESHOLD) / 155));
+  return surface * ramp * (1 - radius * 0.0037);
 }
 
 export function createFruitBody(
@@ -217,6 +217,9 @@ export function createFruitBody(
     squash: options?.squash ?? 0,
     squashVel: options?.squashVel ?? 0,
     squashAngle: options?.squashAngle ?? Math.PI / 2,
+    shear: 0,
+    shearVel: 0,
+    reboundSpeed: 0,
     blinkTimer: 1.6 + rng() * 3.4,
     isBlinking: false,
     flashTimer: options?.flashTimer ?? 0,
@@ -346,16 +349,18 @@ export function dropCurrentFruit(
     DROP_Y,
     {
       vx: (rng() - 0.5) * 8,
-      vy: 75,
+      vy: 54,
       omega: (rng() - 0.5) * 0.85,
       hasSettled: false,
-      squash: -0.11,
+      squash: -0.035,
       squashVel: -1.1,
       squashAngle: Math.PI / 2,
     },
     rng,
   );
 
+  body.angle = world.aimTilt;
+  body.shearVel = world.aimTilt * 3;
   world.bodies.push(body);
   world.dropsCount += 1;
   world.highestTier = Math.max(world.highestTier, tier);
@@ -400,7 +405,7 @@ export function stepSuikaWorld(
   if (world.crateRattleTimer > 0) world.crateRattleTimer = Math.max(0, world.crateRattleTimer - dt);
 
   if (world.isGameOver) {
-    updateVisualStatesOnly(world, dt, rng);
+    updateVisualStatesOnly(world, dt, rng, true);
     return {
       merges,
       bumps,
@@ -421,7 +426,7 @@ export function stepSuikaWorld(
 
   if (world.hitstopTimer > 0) {
     world.hitstopTimer = Math.max(0, world.hitstopTimer - dt);
-    updateVisualStatesOnly(world, dt, rng);
+    updateVisualStatesOnly(world, dt, rng, true);
     return {
       merges,
       bumps,
@@ -459,6 +464,7 @@ export function stepSuikaWorld(
   const subScale = subDt * 360;
   const airDamp = Math.pow(AIR_DAMPING, subScale);
   const angDamp = Math.pow(ANGULAR_DAMPING, subScale);
+  const rollDamp = Math.pow(ROLLING_DAMPING, subScale);
   const sleepLinDamp = Math.pow(0.86, subScale);
   const sleepAngDamp = Math.pow(0.84, subScale);
 
@@ -468,6 +474,17 @@ export function stepSuikaWorld(
 
     for (let i = 0; i < count; i++) {
       const b = bodies[i];
+      advanceJelly(b, subDt);
+      // Store the rebound through compression. Release it at peak squash, unless
+      // a shake or another collision has already moved the fruit off the floor.
+      if (b.reboundSpeed > 0) {
+        if (b.vy < -1 || b.y + b.radius < BOX_BOTTOM - 0.5 || b.squashAngle !== Math.PI / 2) {
+          b.reboundSpeed = 0;
+        } else if (b.squashVel <= 0) {
+          b.vy = -b.reboundSpeed;
+          b.reboundSpeed = 0;
+        }
+      }
       b.vy += GRAVITY * subDt;
       b.vx *= airDamp;
       b.vy *= airDamp;
@@ -491,7 +508,7 @@ export function stepSuikaWorld(
         b.x = BOX_LEFT + b.radius;
         if (b.vx < 0) {
           const impact = -b.vx;
-          const e = impact > RESTITUTION_SPEED_THRESHOLD ? WALL_RESTITUTION : 0;
+          const e = restitution(impact, b.radius, WALL_RESTITUTION);
           const jn = -(1 + e) * b.vx * b.mass;
           b.vx = impact * e;
           const vt = b.vy - b.omega * b.radius;
@@ -503,14 +520,14 @@ export function stepSuikaWorld(
           b.omega -= b.radius * jt * b.invInertia;
           if (impact > 95) {
             bumps.push({ x: BOX_LEFT, y: b.y, impactSpeed: impact });
-            injectJellyImpulse(b, Math.min(4.2, impact / 115), 0);
+            injectJellyImpulse(b, Math.min(5.2, impact / 90), 0, vt);
           }
         }
       } else if (b.x + b.radius > BOX_RIGHT) {
         b.x = BOX_RIGHT - b.radius;
         if (b.vx > 0) {
           const impact = b.vx;
-          const e = impact > RESTITUTION_SPEED_THRESHOLD ? WALL_RESTITUTION : 0;
+          const e = restitution(impact, b.radius, WALL_RESTITUTION);
           const jn = -(1 + e) * b.vx * b.mass;
           b.vx = -impact * e;
           const vt = b.vy + b.omega * b.radius;
@@ -522,7 +539,7 @@ export function stepSuikaWorld(
           b.omega += b.radius * jt * b.invInertia;
           if (impact > 95) {
             bumps.push({ x: BOX_RIGHT, y: b.y, impactSpeed: impact });
-            injectJellyImpulse(b, Math.min(4.2, impact / 115), 0);
+            injectJellyImpulse(b, Math.min(5.2, impact / 90), 0, -vt);
           }
         }
       }
@@ -531,9 +548,10 @@ export function stepSuikaWorld(
         b.y = BOX_BOTTOM - b.radius;
         if (b.vy > 0) {
           const impact = b.vy;
-          const e = impact > RESTITUTION_SPEED_THRESHOLD ? RESTITUTION : 0;
+          const e = restitution(impact, b.radius, RESTITUTION);
+          const compress = impact > 240;
           const jn = (1 + e) * impact * b.mass;
-          b.vy = -impact * e;
+          b.vy = compress ? 0 : -impact * e;
           if (Math.abs(b.vy) < 12) b.vy = 0;
 
           const vt = b.vx - b.omega * b.radius;
@@ -544,10 +562,15 @@ export function stepSuikaWorld(
           b.vx += jt * b.invMass;
           b.omega -= b.radius * jt * b.invInertia;
 
+          if (e === 0) b.omega *= rollDamp;
           if (impact > 105) {
             bumps.push({ x: b.x, y: BOX_BOTTOM, impactSpeed: impact });
-            injectJellyImpulse(b, Math.min(5.2, impact / 98), Math.PI / 2);
-            if (impact > 270) b.impactTimer = Math.max(b.impactTimer, 0.34);
+            injectJellyImpulse(b, Math.min(5.1, impact / 102) * Math.min(1, 1.16 - b.radius * 0.0038), Math.PI / 2, vt);
+            if (compress) {
+              b.reboundSpeed = impact * e;
+              b.squash = Math.max(b.squash, Math.min(0.085, impact / 9300));
+            }
+            if (impact > 270) b.impactTimer = Math.max(b.impactTimer, 0.16);
           }
           b.hasSettled = true;
         }
@@ -605,7 +628,7 @@ export function stepSuikaWorld(
 
           if (velAlongNormal < 0) {
             const impactSpeed = -velAlongNormal;
-            const e = impactSpeed > RESTITUTION_SPEED_THRESHOLD ? RESTITUTION : 0;
+            const e = restitution(impactSpeed, (a.radius + b.radius) / 2, RESTITUTION);
             const invMassSum = a.invMass + b.invMass;
             const jn = (-(1 + e) * velAlongNormal) / invMassSum;
 
@@ -635,15 +658,17 @@ export function stepSuikaWorld(
             a.omega -= a.radius * jt * a.invInertia;
             b.omega -= b.radius * jt * b.invInertia;
 
-            if (impactSpeed > 125) {
+            if (impactSpeed > 85) {
               const contactAngle = Math.atan2(ny, nx);
-              const jellyKick = Math.min(4.4, impactSpeed / 115);
-              injectJellyImpulse(a, jellyKick, contactAngle);
-              injectJellyImpulse(b, jellyKick, contactAngle);
+              // Apportion the wobble by velocity change, so a cherry does not
+              // flatten a watermelon as much as the watermelon flattens it.
+              const kick = Math.min(5.3, impactSpeed / 99);
+              injectJellyImpulse(a, kick * Math.sqrt(2 * a.invMass / invMassSum), contactAngle, vt);
+              injectJellyImpulse(b, kick * Math.sqrt(2 * b.invMass / invMassSum), contactAngle, vt);
               bumps.push({ x: a.x + nx * a.radius, y: a.y + ny * a.radius, impactSpeed });
               if (impactSpeed > 280) {
-                a.impactTimer = Math.max(a.impactTimer, 0.32);
-                b.impactTimer = Math.max(b.impactTimer, 0.32);
+                a.impactTimer = Math.max(a.impactTimer, 0.14);
+                b.impactTimer = Math.max(b.impactTimer, 0.14);
               }
             }
           }
@@ -667,8 +692,8 @@ export function stepSuikaWorld(
           bAngle: pair.b.angle,
           midX,
           midY,
-          vx: (pair.a.vx + pair.b.vx) * 0.35,
-          vy: Math.min((pair.a.vy + pair.b.vy) * 0.35, -55),
+          vx: (pair.a.vx + pair.b.vx) * 0.45,
+          vy: Math.min(110, (pair.a.vy + pair.b.vy) * 0.36) - 48,
           omega: (pair.a.omega + pair.b.omega) * 0.3,
           progress: 0,
         });
@@ -718,7 +743,7 @@ export function stepSuikaWorld(
     }
   }
 
-  updateVisualStatesOnly(world, dt, rng);
+  updateVisualStatesOnly(world, dt, rng, false);
 
   let anyAboveDanger = false;
   for (const b of world.bodies) {
@@ -809,9 +834,9 @@ function completeMergeFusion(
         vy: pair.vy,
         omega: pair.omega,
         hasSettled: true,
-        squash: 0.22,
-        squashVel: -4.8,
-        squashAngle: Math.PI / 2,
+        squash: 0.2,
+        squashVel: -4.2,
+        squashAngle: Math.atan2(pair.by - pair.ay, pair.bx - pair.ax),
         flashTimer: 0.11,
         joyTimer: 0.85,
       },
@@ -827,7 +852,7 @@ function completeMergeFusion(
       const d = Math.hypot(odx, ody);
       if (d > 0.001 && d < blastRadius) {
         const proximity = 1 - d / blastRadius;
-        const force = proximity * (88 + newTier * 15);
+        const force = proximity * (88 + newTier * 15) * Math.min(1.2, Math.sqrt(nextSpec.mass / other.mass));
         other.vx += (odx / d) * force;
         other.vy += (ody / d) * force - 22 * proximity;
         injectJellyImpulse(other, proximity * 3.1, Math.atan2(ody, odx));
@@ -880,31 +905,15 @@ function completeMergeFusion(
 function updateVisualStatesOnly(
   world: SuikaWorld,
   dt: number,
-  rng: () => number = Math.random,
+  rng: () => number,
+  frozen: boolean,
 ): void {
-  const springSteps = Math.max(2, Math.ceil(dt * 120));
-  const h = dt / springSteps;
-
-  for (let i = 0; i < world.bodies.length; i++) {
-    const b = world.bodies[i];
-    for (let s = 0; s < springSteps; s++) {
-      const accel = -JELLY_STIFFNESS * b.squash - JELLY_DAMPING * b.squashVel;
-      b.squashVel += accel * h;
-      b.squash += b.squashVel * h;
-      if (b.squash > JELLY_MAX_DEFORM) {
-        b.squash = JELLY_MAX_DEFORM;
-        if (b.squashVel > 0) b.squashVel = -b.squashVel * 0.35;
-      } else if (b.squash < -JELLY_MAX_DEFORM) {
-        b.squash = -JELLY_MAX_DEFORM;
-        if (b.squashVel < 0) b.squashVel = -b.squashVel * 0.35;
-      }
+  for (const b of world.bodies) {
+    // During the short merge freeze only the visual springs keep moving.
+    if (frozen) {
+      const steps = Math.ceil(dt * 180);
+      for (let i = 0; i < steps; i++) advanceJelly(b, dt / steps);
     }
-
-    if (Math.abs(b.squash) < 0.0005 && Math.abs(b.squashVel) < 0.005) {
-      b.squash = 0;
-      b.squashVel = 0;
-    }
-
     if (b.flashTimer > 0) b.flashTimer = Math.max(0, b.flashTimer - dt);
     if (b.joyTimer > 0) b.joyTimer = Math.max(0, b.joyTimer - dt);
     if (b.impactTimer > 0) b.impactTimer = Math.max(0, b.impactTimer - dt);

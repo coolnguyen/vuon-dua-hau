@@ -1,22 +1,21 @@
 {
-  "name": "khu-vuon-vat-ly",
+  "name": "vuon-dua-hau",
   "private": true,
   "version": "2.1.0",
   "type": "module",
-  "description": "Khu Vườn Vật Lý — Bộ sưu tập 70 trò chơi Vật lý 2D & Arcade Twist chạy 100% offline",
+  "description": "Vườn Dưa Hấu • Suika Game",
   "scripts": {
     "dev": "vite --port=3000 --host=127.0.0.1",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/core/upgrades.test.ts src/games/bridge/physics.test.ts"
+    "test": "tsx --test src/games/suika/*.test.ts"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-react": "^6.1.1",
+    "@fontsource-variable/baloo-2": "^5.3.1",
+    "@fontsource-variable/nunito": "^5.3.1",
+    "@vitejs/plugin-react": "^5.2.0",
     "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^6.4.6"
@@ -25,9 +24,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
-    "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
   }

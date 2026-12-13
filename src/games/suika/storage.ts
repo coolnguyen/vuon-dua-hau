@@ -1,3 +1,9 @@
+import { MAX_TIER } from './constants';
+
+function sanitizeNonNegInt(val: unknown, min = 0): number {
+  return typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.floor(val)) : min;
+}
+
 export interface SuikaRecord {
   bestScore: number;
   bestTier: number;
@@ -22,10 +28,10 @@ export function loadSuikaRecord(): SuikaRecord {
     if (!raw) return { ...memoryRecord };
     const parsed = JSON.parse(raw) as Partial<SuikaRecord>;
     const clean: SuikaRecord = {
-      bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? Math.max(0, Math.floor(parsed.bestScore)) : 0,
-      bestTier: typeof parsed.bestTier === 'number' && Number.isFinite(parsed.bestTier) ? Math.min(10, Math.max(0, Math.floor(parsed.bestTier))) : 0,
-      gamesPlayed: typeof parsed.gamesPlayed === 'number' && Number.isFinite(parsed.gamesPlayed) ? Math.max(0, Math.floor(parsed.gamesPlayed)) : 0,
-      watermelonsCreated: typeof parsed.watermelonsCreated === 'number' && Number.isFinite(parsed.watermelonsCreated) ? Math.max(0, Math.floor(parsed.watermelonsCreated)) : 0,
+      bestScore: sanitizeNonNegInt(parsed.bestScore),
+      bestTier: Math.min(MAX_TIER, sanitizeNonNegInt(parsed.bestTier)),
+      gamesPlayed: sanitizeNonNegInt(parsed.gamesPlayed),
+      watermelonsCreated: sanitizeNonNegInt(parsed.watermelonsCreated),
     };
     memoryRecord = clean;
     return { ...clean };
@@ -34,13 +40,11 @@ export function loadSuikaRecord(): SuikaRecord {
   }
 }
 
-import { sanitizeNonNegInt } from '../../core/storage';
-
 export function saveSuikaRecord(update: Partial<SuikaRecord>): SuikaRecord {
   const current = loadSuikaRecord();
   const next: SuikaRecord = {
     bestScore: Math.max(current.bestScore, sanitizeNonNegInt(update.bestScore, 0)),
-    bestTier: Math.min(10, Math.max(current.bestTier, sanitizeNonNegInt(update.bestTier, 0))),
+    bestTier: Math.min(MAX_TIER, Math.max(current.bestTier, sanitizeNonNegInt(update.bestTier, 0))),
     gamesPlayed: Math.max(
       current.gamesPlayed,
       sanitizeNonNegInt(update.gamesPlayed, current.gamesPlayed),

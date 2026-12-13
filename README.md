@@ -1,7 +1,32 @@
-# Khu Vườn Vật Lý (`v2.1.0`) — 70 Trò Chơi Vật Lý 2D & Arcade Offline
+# Vườn Dưa Hấu
 
-Bộ sưu tập **70 trò chơi 2D chạy 100% ngoại tuyến** trên trình duyệt (React 19, TypeScript, HTML5 Canvas HiDPI và bộ tổng hợp âm thanh Web Audio API dùng chung 1 `AudioContext`):
+Thả hai quả cùng loại chạm nhau để ghép thành quả lớn hơn. Tạo dưa hấu và ghi điểm trước khi hộp đầy.
 
-- **10 trò chơi Vật lý 2D chuyên sâu**: Đèn Lồng Rừng Tre, Vườn Dưa Hấu, Tháp Đá Thiền, Hồ Cá Koi, Cánh Diều Gió Mùa, Ná Thun Vật Lý, Cầu Treo Vật Lý, Mê Cung Bi Lăn, Bánh Răng Cơ Khí và Pháo Hoa Đêm Hội.
-- **60 trò chơi Arcade Twist (`#11`–`#70`)**: Phản xạ, Chiến thuật, Giải đố quang học, Nhịp điệu và Roguelike kèm cặp **Thử thách Tâm điểm mỗi ngày**.
-- **Phím tắt sảnh nhanh (`v2.1.0`)**: `/` để tìm nhanh theo tên hoặc mã `#01`–`#70`, `R` để mở ngẫu nhiên trò chơi trong bộ lọc hiện tại, `Esc` để xóa bộ lọc, cùng sao lưu/khôi phục JSON chống ô nhiễm nguyên mẫu.
+## Chạy trong VS Code
+
+Mở thư mục chứa `package.json`. Dùng Node.js 24 và chạy trong Terminal:
+
+```sh
+npm ci
+npm run dev
+```
+
+Mở [Vườn Dưa Hấu](http://127.0.0.1:3000/) hoặc địa chỉ Vite in ra. Từ lần sau chỉ cần `npm run dev`.
+
+## Điều khiển
+
+- Di chuột để ngắm rồi nhấp để thả. Trên màn hình cảm ứng, kéo và nhấc tay để thả.
+- Dùng ← → hoặc A/D để ngắm, Space hoặc ↓ để thả.
+- C đổi với quả tiếp theo một lần mỗi lượt. S lắc hộp để gỡ kẹt.
+- P hoặc Esc tạm dừng và tiếp tục. M bật tắt âm thanh. R mở xác nhận chơi lại.
+
+Kỷ lục và tùy chọn âm thanh được lưu trên trình duyệt. Tải lại trang sẽ bắt đầu ván mới.
+
+## Kiểm tra và phát hành
+
+- `npm test` chạy kiểm thử Suika.
+- `npm run lint` kiểm tra TypeScript.
+- `npm run build` tạo thư mục `dist` để đưa lên hosting tĩnh.
+- `npm run preview` chạy thử bản build trên máy.
+
+Game dùng React, TypeScript và Canvas 2D. Ảnh và phông chữ được phục vụ cùng ứng dụng. Không cần máy chủ API hay khóa dịch vụ.

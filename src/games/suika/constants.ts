@@ -28,13 +28,14 @@ export const BOX_BOTTOM = WORLD_HEIGHT - FLOOR_THICKNESS;
 export const DANGER_LINE_Y = 128;
 export const DROP_Y = 50;
 
-export const GRAVITY = 1580;
+export const GRAVITY = 1510;
 export const RESTITUTION = 0.24;
 export const WALL_RESTITUTION = 0.28;
 export const FRICTION = 0.34;
 export const WALL_FRICTION = 0.22;
-export const AIR_DAMPING = 0.996;
-export const ANGULAR_DAMPING = 0.968;
+export const AIR_DAMPING = 0.9975;
+export const ANGULAR_DAMPING = 0.996;
+export const ROLLING_DAMPING = 0.982;
 export const SUBSTEPS = 6;
 export const POSITION_ITERATIONS = 3;
 export const PENETRATION_SLOP = 0.22;
@@ -43,12 +44,12 @@ export const MAX_DT = 0.05;
 export const SLEEP_SPEED_THRESHOLD = 8;
 
 // 2nd-order harmonic jelly squash-and-stretch spring tuning
-export const JELLY_STIFFNESS = 290;
-export const JELLY_DAMPING = 13.5;
+export const JELLY_STIFFNESS = 318;
+export const JELLY_DAMPING = 10.1;
 export const JELLY_MAX_DEFORM = 0.26;
 
 // Magnetic "Suck & Pop" merge fusion transition
-export const MERGE_FUSION_DURATION = 0.092;
+export const MERGE_FUSION_DURATION = 0.112;
 
 export const DROP_COOLDOWN = 0.42;
 export const AIM_KEY_SPEED = 360;

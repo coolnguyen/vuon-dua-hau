@@ -12,6 +12,7 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
 } from './constants';
+import { fruitPose } from './jelly';
 import { prefersReducedMotion } from '../../core/juice';
 import {
   type FruitBody,
@@ -416,8 +417,7 @@ export class SuikaRenderer {
     ctx.rect(BOX_LEFT - 1, 0, BOX_RIGHT - BOX_LEFT + 2, BOX_BOTTOM + 1);
     ctx.clip();
 
-    this.drawFloorShadows(ctx, world.bodies);
-    this.drawFallingTrails(ctx, world.bodies);
+    if (!prefersReducedMotion()) this.drawFallingTrails(ctx, world.bodies);
 
     for (let i = 0; i < world.bodies.length; i++) {
       this.drawFruitBody(ctx, world.bodies[i], gazeTargetX, gazeTargetY);
@@ -448,7 +448,7 @@ export class SuikaRenderer {
   private ensureCrateCaches(): void {
     if (this.backCache && this.frameCache) return;
     if (typeof document === 'undefined') return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2);
 
     const back = document.createElement('canvas');
     back.width = WORLD_WIDTH * dpr;
@@ -457,23 +457,21 @@ export class SuikaRenderer {
     if (bctx) {
       bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const bgGrad = bctx.createLinearGradient(0, BOX_TOP, 0, BOX_BOTTOM);
-      bgGrad.addColorStop(0, '#FEFBF4');
-      bgGrad.addColorStop(0.65, '#F9F0E1');
-      bgGrad.addColorStop(1, '#EFE0C7');
+      bgGrad.addColorStop(0, '#fffbed');
+      bgGrad.addColorStop(0.65, '#fff6dc');
+      bgGrad.addColorStop(1, '#ffedc3');
       bctx.fillStyle = bgGrad;
       bctx.beginPath();
       bctx.roundRect(BOX_LEFT, BOX_TOP, BOX_RIGHT - BOX_LEFT, BOX_BOTTOM - BOX_TOP, [0, 0, 12, 12]);
       bctx.fill();
 
-      bctx.strokeStyle = 'rgba(139, 94, 52, 0.065)';
-      bctx.lineWidth = 1;
-      const slatW = (BOX_RIGHT - BOX_LEFT) / 5;
-      for (let i = 1; i < 5; i++) {
-        const sx = BOX_LEFT + slatW * i;
-        bctx.beginPath();
-        bctx.moveTo(sx, BOX_TOP);
-        bctx.lineTo(sx, BOX_BOTTOM);
-        bctx.stroke();
+      bctx.fillStyle = 'rgba(211,149,65,.083)';
+      for (let row = 0; row < 17; row++) {
+        for (let x = BOX_LEFT + 11 + (row % 2) * 15; x < BOX_RIGHT; x += 30) {
+          bctx.beginPath();
+          bctx.arc(x, BOX_TOP + 13 + row * 27, 2.1, 0, Math.PI * 2);
+          bctx.fill();
+        }
       }
 
       bctx.save();
@@ -531,68 +529,56 @@ export class SuikaRenderer {
       fctx.closePath();
       fctx.fill();
 
-      const leftGrad = fctx.createLinearGradient(0, 0, WALL_THICKNESS, 0);
-      leftGrad.addColorStop(0, '#966335');
-      leftGrad.addColorStop(0.42, '#D5A76E');
-      leftGrad.addColorStop(0.75, '#C49054');
-      leftGrad.addColorStop(1, '#845429');
-      fctx.fillStyle = leftGrad;
-      fctx.beginPath();
-      fctx.roundRect(0, BOX_TOP - 4, WALL_THICKNESS, WORLD_HEIGHT - BOX_TOP + 4, [6, 4, 0, 12]);
-      fctx.fill();
-
-      const rightGrad = fctx.createLinearGradient(BOX_RIGHT, 0, WORLD_WIDTH, 0);
-      rightGrad.addColorStop(0, '#845429');
-      rightGrad.addColorStop(0.28, '#C49054');
-      rightGrad.addColorStop(0.6, '#D5A76E');
-      rightGrad.addColorStop(1, '#966335');
-      fctx.fillStyle = rightGrad;
-      fctx.beginPath();
-      fctx.roundRect(BOX_RIGHT, BOX_TOP - 4, WALL_THICKNESS, WORLD_HEIGHT - BOX_TOP + 4, [4, 6, 12, 0]);
-      fctx.fill();
-
-      const floorGrad = fctx.createLinearGradient(0, BOX_BOTTOM, 0, WORLD_HEIGHT);
-      floorGrad.addColorStop(0, '#DBAE76');
-      floorGrad.addColorStop(0.45, '#BA834B');
-      floorGrad.addColorStop(1, '#784A22');
-      fctx.fillStyle = floorGrad;
-      fctx.beginPath();
-      fctx.roundRect(0, BOX_BOTTOM, WORLD_WIDTH, FLOOR_THICKNESS, [0, 0, 12, 12]);
-      fctx.fill();
-
-      fctx.strokeStyle = '#663E1E';
-      fctx.lineWidth = 2.1;
-      fctx.beginPath();
-      fctx.moveTo(1, BOX_TOP - 2);
-      fctx.lineTo(1, WORLD_HEIGHT - 12);
-      fctx.quadraticCurveTo(1, WORLD_HEIGHT - 1, 12, WORLD_HEIGHT - 1);
-      fctx.lineTo(WORLD_WIDTH - 12, WORLD_HEIGHT - 1);
-      fctx.quadraticCurveTo(WORLD_WIDTH - 1, WORLD_HEIGHT - 1, WORLD_WIDTH - 1, WORLD_HEIGHT - 12);
-      fctx.lineTo(WORLD_WIDTH - 1, BOX_TOP - 2);
-      fctx.stroke();
-
-      fctx.strokeStyle = 'rgba(102, 62, 30, 0.45)';
-      fctx.lineWidth = 1.4;
-      fctx.beginPath();
-      fctx.moveTo(BOX_LEFT, BOX_TOP);
-      fctx.lineTo(BOX_LEFT, BOX_BOTTOM);
-      fctx.lineTo(BOX_RIGHT, BOX_BOTTOM);
-      fctx.lineTo(BOX_RIGHT, BOX_TOP);
-      fctx.stroke();
-
-      for (const [nx, ny] of [
-        [7, WORLD_HEIGHT - 8],
-        [WORLD_WIDTH - 7, WORLD_HEIGHT - 8],
-        [7, BOX_TOP + 10],
-        [WORLD_WIDTH - 7, BOX_TOP + 10],
-      ]) {
-        fctx.fillStyle = '#E8C67D';
-        fctx.strokeStyle = '#6B4423';
-        fctx.lineWidth = 1;
+      // Bake the two rails and the base into one sprite. All dimensions follow the collision box.
+      const plank = (x: number, y: number, width: number, height: number, horizontal: boolean) => {
+        const gradient = fctx.createLinearGradient(x, y, horizontal ? x : x + width, horizontal ? y + height : y);
+        gradient.addColorStop(0, '#ffeaad');
+        gradient.addColorStop(.26, '#ffc675');
+        gradient.addColorStop(.7, '#f6a553');
+        gradient.addColorStop(1, '#c97131');
+        fctx.fillStyle = gradient;
+        fctx.strokeStyle = '#8e4827';
+        fctx.lineWidth = 2.4;
         fctx.beginPath();
-        fctx.arc(nx, ny, 2.7, 0, Math.PI * 2);
+        fctx.roundRect(x + 1.2, y + 1.2, width - 2.4, height - 2.4, 5);
         fctx.fill();
         fctx.stroke();
+        fctx.save();
+        fctx.translate(x, y);
+        if (horizontal) fctx.transform(0, 1, 1, 0, 0, 0);
+        const length = horizontal ? width : height;
+        fctx.lineCap = 'round';
+        fctx.strokeStyle = '#ffe6a2';
+        fctx.lineWidth = 1.6;
+        fctx.beginPath();
+        fctx.moveTo(4.3, 15);
+        fctx.lineTo(4.3, length - 15);
+        fctx.stroke();
+        fctx.strokeStyle = '#d67c38';
+        fctx.lineWidth = 1.2;
+        for (let pos = 28; pos < length - 55; pos += 82) {
+          fctx.beginPath();
+          fctx.moveTo(9, pos);
+          fctx.bezierCurveTo(10, pos + 20, 6, pos + 26, 8, pos + 41);
+          fctx.stroke();
+        }
+        fctx.restore();
+      };
+      for (const x of [0, BOX_RIGHT]) {
+        plank(x, BOX_TOP - 5, WALL_THICKNESS, BOX_BOTTOM - BOX_TOP + 11, false);
+      }
+      plank(0, BOX_BOTTOM - 1, WORLD_WIDTH, FLOOR_THICKNESS + 1, true);
+
+      for (const x of [WALL_THICKNESS / 2, WORLD_WIDTH - WALL_THICKNESS / 2]) {
+        for (const y of [BOX_TOP + 4, WORLD_HEIGHT - FLOOR_THICKNESS / 2]) {
+          fctx.fillStyle = '#ffe09f';
+          fctx.strokeStyle = '#995028';
+          fctx.lineWidth = 1.5;
+          fctx.beginPath();
+          fctx.arc(x, y, 2.7, 0, Math.PI * 2);
+          fctx.fill();
+          fctx.stroke();
+        }
       }
     }
     this.frameCache = frame;
@@ -626,12 +612,13 @@ export class SuikaRenderer {
 
     const dangerRatio = Math.min(1, world.dangerTimer / DANGER_LIMIT_SECONDS);
     ctx.save();
-    ctx.setLineDash([7, 6]);
+    ctx.setLineDash([8, 6]);
+    ctx.lineCap = 'round';
     ctx.lineWidth = dangerRatio > 0.05 ? 2.4 : 1.5;
     ctx.strokeStyle =
       dangerRatio > 0.05
         ? `rgba(217, 68, 54, ${0.58 + 0.42 * Math.sin(this.elapsed * 10)})`
-        : 'rgba(181, 93, 66, 0.34)';
+        : 'rgba(235, 103, 74, 0.62)';
     ctx.beginPath();
     ctx.moveTo(BOX_LEFT + 6, DANGER_LINE_Y);
     ctx.lineTo(BOX_RIGHT - 6, DANGER_LINE_Y);
@@ -639,26 +626,20 @@ export class SuikaRenderer {
     ctx.restore();
   }
 
-  private drawFloorShadows(ctx: CanvasRenderingContext2D, bodies: FruitBody[]): void {
-    for (let i = 0; i < bodies.length; i++) {
-      const b = bodies[i];
-      const distFromFloor = BOX_BOTTOM - (b.y + b.radius);
-      if (distFromFloor > 30) continue;
-      const proximity = Math.max(0, 1 - distFromFloor / 30);
-      const squashFactor = 1 + Math.max(-0.12, Math.min(0.24, b.squash * 0.75));
-      ctx.fillStyle = `rgba(74, 43, 18, ${0.19 * proximity})`;
-      ctx.beginPath();
-      ctx.ellipse(
-        b.x,
-        BOX_BOTTOM - 1.5,
-        b.radius * (0.72 + proximity * 0.24) * squashFactor,
-        Math.max(2.5, b.radius * 0.12),
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
+  private drawFloorShadow(ctx: CanvasRenderingContext2D, pose: ReturnType<typeof fruitPose>): void {
+    const gap = Math.max(0, BOX_BOTTOM - pose.y - pose.ry);
+    const proximity = Math.max(0, 1 - gap / (pose.ry + 36));
+    if (proximity === 0) return;
+    // A soft, broad penumbra becomes a tight contact shadow on landing.
+    ctx.save();
+    ctx.translate(pose.x, BOX_BOTTOM - 1);
+    ctx.scale(pose.rx * (1.22 - 0.24 * proximity), 2 + pose.ry * 0.14 + gap * 0.03);
+    const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shadow.addColorStop(0, `rgba(109, 58, 18, ${0.30 * proximity ** 2})`);
+    shadow.addColorStop(1, 'rgba(109, 58, 18, 0)');
+    ctx.fillStyle = shadow;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
   }
 
   private drawFallingTrails(ctx: CanvasRenderingContext2D, bodies: FruitBody[]): void {
@@ -702,15 +683,15 @@ export class SuikaRenderer {
       const spec = FRUITS[pair.tier];
       const r = spec.radius;
       const p = Math.max(0, Math.min(1, pair.progress));
-      const pull = p * p * (1.25 - 0.25 * p);
+      const pull = p * p * (3 - 2 * p);
       const ax = pair.ax + (pair.midX - pair.ax) * pull;
       const ay = pair.ay + (pair.midY - pair.ay) * pull;
       const bx = pair.bx + (pair.midX - pair.bx) * pull;
       const by = pair.by + (pair.midY - pair.by) * pull;
       const joinAngle = Math.atan2(pair.by - pair.ay, pair.bx - pair.ax);
-      const stretch = 1 + p * 0.28;
+      const stretch = 1 + Math.sin(Math.PI * p) * 0.19 - p * 0.09;
       const pinch = 1 / Math.sqrt(stretch);
-      const shrinkPop = 1 - p * 0.1;
+      const shrinkPop = 1 - p * 0.045;
 
       ctx.save();
       const glowRadius = r * (1.55 + p * 0.55);
@@ -812,26 +793,23 @@ export class SuikaRenderer {
     const recoilPulse = world.dropperRecoil > 0 ? Math.sin(world.dropperRecoil * Math.PI) : 0;
 
     ctx.save();
-    ctx.translate(x, 12 - recoilPulse * 7.2);
-    ctx.rotate(world.aimTilt * 0.6);
-    ctx.scale(1 + recoilPulse * 0.12, 1 - recoilPulse * 0.1);
-    ctx.fillStyle = '#FFFDF9';
-    ctx.strokeStyle = '#B89265';
-    ctx.lineWidth = 1.6;
+    const cloudX = Math.max(48, Math.min(WORLD_WIDTH - 48, x));
+    ctx.translate(cloudX, 36 - recoilPulse * 7);
+    ctx.rotate(world.aimTilt * 0.4);
+    ctx.scale(1 + recoilPulse * .12, 1 - recoilPulse * .1);
+    ctx.fillStyle = '#fffef7';
+    ctx.strokeStyle = '#91cdd8';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(-8, 2, 6, Math.PI * 0.5, Math.PI * 1.5);
-    ctx.arc(0, -1, 7.5, Math.PI, Math.PI * 2);
-    ctx.arc(8, 2, 6, Math.PI * 1.5, Math.PI * 0.5);
+    ctx.moveTo(-31, 12);
+    ctx.bezierCurveTo(-53, 12, -51, -14, -32, -12);
+    ctx.bezierCurveTo(-30, -24, -22, -26, -15, -23);
+    ctx.bezierCurveTo(-6, -41, 18, -33, 19, -19);
+    ctx.bezierCurveTo(30, -25, 37, -17, 36, -10);
+    ctx.bezierCurveTo(52, -9, 49, 12, 34, 12);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#B89265';
-    ctx.beginPath();
-    ctx.moveTo(-3.5, 9);
-    ctx.lineTo(3.5, 9);
-    ctx.lineTo(0, 13.5);
-    ctx.closePath();
-    ctx.fill();
     ctx.restore();
 
     if (world.dropCooldown <= 0.14) {
@@ -862,12 +840,14 @@ export class SuikaRenderer {
         ctx.restore();
       }
 
-      const bobY = Math.sin(this.elapsed * 3.8) * 1.6;
+      const idle = prefersReducedMotion() ? 0 : Math.sin(this.elapsed * 3.8);
+      const bobY = idle * 1.8;
+      const squeeze = 1 + idle * 0.017 + Math.abs(world.aimTilt) * 0.15;
       const totalScale = readyScale * swapScale;
       ctx.save();
       ctx.translate(x + swapOffsetX, DROP_Y + bobY + swapOffsetY);
       ctx.rotate(world.aimTilt + swapRot);
-      ctx.scale(totalScale, totalScale);
+      ctx.scale(totalScale * squeeze, totalScale / squeeze);
       this.drawFruitArt(ctx, world.currentTier, spec.radius, {
         isBlinking: false,
         inDanger: false,
@@ -888,11 +868,8 @@ export class SuikaRenderer {
     gazeTargetX: number | null,
     gazeTargetY: number | null,
   ): void {
-    const s = Math.max(-0.26, Math.min(0.26, body.squash));
-    const calmFactor = Math.max(0, 1 - Math.abs(s) * 28);
-    const breath = 1 + Math.sin(this.elapsed * 2.4 + body.breathPhase) * 0.008 * calmFactor;
-    const scaleAlong = Math.max(0.74, 1 - s);
-    const scalePerp = 1 / scaleAlong;
+    const pose = fruitPose(body, this.elapsed, prefersReducedMotion());
+    this.drawFloorShadow(ctx, pose);
 
     let gazeX = 0;
     let gazeY = 0;
@@ -912,11 +889,7 @@ export class SuikaRenderer {
     }
 
     ctx.save();
-    ctx.translate(body.x, body.y);
-    ctx.rotate(body.squashAngle);
-    ctx.scale(scaleAlong * breath, scalePerp * (2 - breath));
-    ctx.rotate(-body.squashAngle);
-    ctx.rotate(body.angle);
+    ctx.transform(pose.xx, pose.xy, pose.xy, pose.yy, pose.x, pose.y);
     this.drawFruitArt(ctx, body.tier, body.radius, {
       isBlinking: body.isBlinking,
       inDanger: body.inDanger,
@@ -926,11 +899,13 @@ export class SuikaRenderer {
       flashTimer: body.flashTimer,
       gazeX,
       gazeY,
-    });
+    }, body.angle);
     ctx.restore();
   }
 
-  private drawFruitArt(ctx: CanvasRenderingContext2D, tier: number, r: number, expr: FruitExpression): void {
+  private drawFruitArt(
+    ctx: CanvasRenderingContext2D, tier: number, r: number, expr: FruitExpression, rotation = 0,
+  ): void {
     const spec = FRUITS[tier];
     const grad = ctx.createRadialGradient(-r * 0.34, -r * 0.36, r * 0.08, 0, 0, r * 1.06);
     grad.addColorStop(0, spec.fillLight);
@@ -954,6 +929,9 @@ export class SuikaRenderer {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
+    // Rotate the skin with the fruit while the light stays above the crate.
+    ctx.save();
+    ctx.rotate(rotation);
     if (tier === 1) {
       for (const [sx, sy] of [
         [-0.48, -0.2],
@@ -1030,6 +1008,7 @@ export class SuikaRenderer {
       }
     }
 
+    ctx.restore();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
     ctx.beginPath();
     ctx.ellipse(-r * 0.35, -r * 0.4, r * 0.26, r * 0.14, -0.58, 0, Math.PI * 2);
@@ -1047,6 +1026,7 @@ export class SuikaRenderer {
     ctx.lineWidth = r > 45 ? 2.4 : 1.9;
     ctx.stroke();
 
+    ctx.rotate(rotation);
     this.drawFruitTopper(ctx, tier, r, spec.leafColor ?? '#3A8B4F');
     this.drawFruitFace(ctx, r, expr);
   }
@@ -1067,11 +1047,15 @@ export class SuikaRenderer {
     } else if (tier === 1) {
       ctx.fillStyle = leafColor;
       ctx.beginPath();
-      ctx.moveTo(-r * 0.44, -r * 0.78);
+      ctx.moveTo(-r * 0.57, -r * 0.75);
+      ctx.lineTo(-r * 0.26, -r * 0.94);
       ctx.lineTo(-r * 0.22, -r * 1.06);
       ctx.lineTo(0, -r * 0.92);
       ctx.lineTo(r * 0.22, -r * 1.06);
-      ctx.lineTo(r * 0.44, -r * 0.78);
+      ctx.lineTo(r * 0.57, -r * 0.75);
+      ctx.lineTo(r * 0.15, -r * 0.8);
+      ctx.lineTo(0, -r * 0.55);
+      ctx.lineTo(-r * 0.15, -r * 0.8);
       ctx.closePath();
       ctx.fill();
     } else if (tier === 3) {
@@ -1289,14 +1273,14 @@ export class SuikaRenderer {
       ctx.scale(animScale, animScale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `800 ${Math.round(18 * pop.scale)}px "Fraunces", Georgia, serif`;
+      ctx.font = `800 ${Math.round(18 * pop.scale)}px "Baloo 2 Variable", sans-serif`;
       ctx.lineWidth = 4.2;
       ctx.strokeStyle = '#FDF9F2';
       ctx.strokeText(pop.text, 0, 0);
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, 0, 0);
       if (pop.subText) {
-        ctx.font = `700 12px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `700 12px "Nunito Variable", sans-serif`;
         ctx.lineWidth = 3.5;
         ctx.strokeStyle = '#FDF9F2';
         ctx.strokeText(pop.subText, 0, -17);
@@ -1325,7 +1309,7 @@ export class SuikaRenderer {
     ctx.fillStyle = '#FFE484';
     ctx.fillRect(bx + 8, by + boxH - 5, (boxW - 16) * ratio, 2.5);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '700 12px "Nunito Variable", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(`Sắp tràn! ${remaining.toFixed(1)}s`, WORLD_WIDTH / 2, by + 13);
